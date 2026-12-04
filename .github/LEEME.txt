@@ -1,0 +1,1 @@
+Carpeta protegida: los agentes de code-mill no deben cambiar nada aquí.
