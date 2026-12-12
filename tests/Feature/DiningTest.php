@@ -9,7 +9,7 @@ use App\Modules\Dining\Filament\Resources\Bills\Pages\CreateBill;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\EditBill;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
-use App\Modules\Dining\Support\BillSummary;
+use App\Modules\Dining\Models\Payment;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Repeater;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -62,7 +62,9 @@ class DiningTest extends TestCase
             ->assertSee(self::money('$ 330.000'))
             ->assertSee(self::money('1 cupo · $ 110.000'))
             ->assertSee('No paga')
-            ->assertSee('Ana: $ 110.000');
+            ->assertSee('Ana: $ 110.000')
+            ->assertSee(self::money('Debe $ 110.000'))
+            ->assertSee('Todavía no hay pagos registrados.');
     }
 
     public function test_a_bill_is_created_with_its_diners_and_opens_on_the_split(): void
@@ -186,25 +188,160 @@ class DiningTest extends TestCase
         $this->assertSame(16500000, $bill->fresh()->split()->rows[$ana->id]['due']);
     }
 
-    public function test_diners_are_ticked_as_paid_and_the_rest_is_what_is_left_to_collect(): void
+    // --- Money that moved -------------------------------------------------------------------
+
+    /** Balances by name, in cents. */
+    private function balances(Bill $bill): array
+    {
+        $bill = $bill->fresh();
+        $names = $bill->diners->pluck('name', 'id');
+        $balances = [];
+        foreach ($bill->accounts()->rows as $id => $row) {
+            $balances[$names[$id]] = $row['balance'];
+        }
+
+        return $balances;
+    }
+
+    public function test_a_deposit_the_rest_and_a_refund_leave_the_accounts_clear(): void
     {
         $bill = $this->bill();
-        $ana = $this->diner($bill, 'Ana');
+        [$ana, $beto, $caro] = $bill->diners->all();
+        $this->actingAs(User::factory()->create());
+        $page = fn () => Livewire::test(BillSplitPage::class, ['record' => $bill->id]);
+
+        // Nothing paid yet: everybody owes their part, and it goes to the restaurant.
+        $this->assertSame(['Ana' => -11000000, 'Beto' => -11000000, 'Caro' => -11000000, 'Dani' => 0], $this->balances($bill));
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Falta pagarle al restaurante')
+            ->assertSeeInOrder(['Quién le paga a quién', 'Ana', 'el restaurante', self::money('$ 110.000')]);
+
+        // Ana books with a deposit; Beto pays the rest at the table.
+        $page()->callAction('payRestaurant', ['diner_id' => $ana->id, 'amount' => 100000, 'paid_on' => '2026-12-01', 'note' => 'Reserva'])->assertHasNoActionErrors();
+        $page()->mountAction('payRestaurant', ['cents' => 23000000])
+            ->assertSchemaStateSet(['amount' => 230000.0])
+            ->fillForm(['diner_id' => $beto->id])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $this->assertSame(['Ana' => -1000000, 'Beto' => 12000000, 'Caro' => -11000000, 'Dani' => 0], $this->balances($bill));
+        $this->assertSame(
+            [['from' => $caro->id, 'to' => $beto->id, 'cents' => 11000000], ['from' => $ana->id, 'to' => $beto->id, 'cents' => 1000000]],
+            $bill->fresh()->accounts()->transfers,
+        );
+
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSeeInOrder(['Pagado al restaurante', self::money('$ 330.000'), 'Falta pagarle al restaurante', self::money('$ 0')])
+            ->assertSeeInOrder(['Ana', self::money('Pagó al restaurante $ 100.000'), self::money('Debe $ 10.000')])
+            ->assertSeeInOrder(['Beto', self::money('Pagó al restaurante $ 230.000'), self::money('Le deben $ 120.000')])
+            ->assertSeeInOrder(['Caro', self::money('Debe $ 110.000')])
+            ->assertSeeInOrder(['Ana pagó al restaurante', '1 dic. 2026 · Reserva', self::money('$ 100.000')])
+            ->assertSee('Ana: le toca $ 110.000, pagó al restaurante $ 100.000 → debe $ 10.000')
+            ->assertSee('Caro → Beto: $ 110.000');
+
+        // Caro gives Beto his money back, from the suggested line: the form comes filled in.
+        $page()->mountAction('payDiner', ['line' => true, 'from' => $caro->id, 'to' => $beto->id, 'cents' => 11000000])
+            ->assertSchemaStateSet(['diner_id' => $caro->id, 'to_diner_id' => $beto->id, 'amount' => 110000.0])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $this->assertSame(['Ana' => -1000000, 'Beto' => 1000000, 'Caro' => 0, 'Dani' => 0], $this->balances($bill));
+        $this->assertSame([['from' => $ana->id, 'to' => $beto->id, 'cents' => 1000000]], $bill->fresh()->accounts()->transfers);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Caro le dio a Beto')
+            // The text for the group adds up line by line: 230.000 − 110.000 − 110.000 = 10.000.
+            ->assertSee('Beto: le toca $ 110.000, pagó al restaurante $ 230.000, recibió de otros $ 110.000 → le deben $ 10.000')
+            ->assertSee('Caro: le toca $ 110.000, les dio a otros $ 110.000 → a paz y salvo')
+            ->assertSeeInOrder(['Caro', self::money('Les dio a otros $ 110.000'), 'A paz y salvo']);
+
+        // Ana settles: nobody owes anybody.
+        $page()->callAction('payDiner', ['diner_id' => $ana->id, 'to_diner_id' => $beto->id, 'amount' => 10000, 'paid_on' => '2026-12-06'])->assertHasNoActionErrors();
+
+        $this->assertSame(['Ana' => 0, 'Beto' => 0, 'Caro' => 0, 'Dani' => 0], $this->balances($bill));
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Nadie le debe a nadie: todos a paz y salvo.')
+            ->assertSee('Todos a paz y salvo.');
+
+        // Taking a payment out puts the accounts back.
+        $refund = $bill->payments()->where('diner_id', $caro->id)->firstOrFail();
+        $page()->callAction(TestAction::make('removePayment')->arguments(['payment' => $refund->id]));
+
+        $this->assertSame(['Ana' => 0, 'Beto' => 11000000, 'Caro' => -11000000, 'Dani' => 0], $this->balances($bill));
+    }
+
+    public function test_somebody_who_does_not_pay_a_part_can_still_put_the_money_up(): void
+    {
+        $bill = $this->bill();
+        [$ana, $beto, $caro, $dani] = $bill->diners->all();
+        $bill->payments()->create(['diner_id' => $dani->id, 'amount' => '330000', 'paid_on' => '2026-12-05']);
+
+        $this->assertSame(['Ana' => -11000000, 'Beto' => -11000000, 'Caro' => -11000000, 'Dani' => 33000000], $this->balances($bill));
+        $this->assertSame([$dani->id, $dani->id, $dani->id], array_column($bill->fresh()->accounts()->transfers, 'to'));
+    }
+
+    public function test_paying_the_restaurant_more_than_the_bill_is_flagged(): void
+    {
+        $bill = $this->bill();
+        $bill->payments()->create(['diner_id' => $bill->diners[0]->id, 'amount' => '350000', 'paid_on' => '2026-12-05']);
         $this->actingAs(User::factory()->create());
 
-        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction(TestAction::make('togglePaid')->arguments(['diner' => $ana->id]))
-            ->assertSee('Ya pagó');
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Pagado de más al restaurante')
+            ->assertSee(self::money('Los pagos al restaurante suman $ 20.000 más que la cuenta.'));
+    }
 
-        $this->assertTrue($ana->fresh()->has_paid);
-        $this->assertContains(['label' => 'Falta por recoger', 'value' => self::money('$ 220.000')], BillSummary::for($bill->fresh())->totals);
+    public function test_a_payment_must_make_sense(): void
+    {
+        $bill = $this->bill();
+        [$ana, $beto] = $bill->diners->all();
+        $stranger = Bill::create(['name' => 'Otra', 'eaten_on' => '2026-12-06', 'amount' => '1000'])->diners()->create(['name' => 'Eva']);
+        $this->actingAs(User::factory()->create());
+        $page = fn () => Livewire::test(BillSplitPage::class, ['record' => $bill->id]);
 
-        // A diner of another bill is not touched.
-        $other = Bill::create(['name' => 'Otra', 'eaten_on' => '2026-12-06', 'amount' => '1000'])->diners()->create(['name' => 'Eva']);
-        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction(TestAction::make('togglePaid')->arguments(['diner' => $other->id]));
+        $page()->callAction('payRestaurant', ['diner_id' => null, 'amount' => 0, 'paid_on' => null])->assertHasActionErrors(['diner_id', 'amount', 'paid_on']);
+        $page()->callAction('payRestaurant', ['diner_id' => $stranger->id, 'amount' => 5000, 'paid_on' => '2026-12-05'])->assertHasActionErrors(['diner_id']);
+        $page()->callAction('payDiner', ['diner_id' => $ana->id, 'to_diner_id' => $ana->id, 'amount' => 5000, 'paid_on' => '2026-12-05'])->assertHasActionErrors(['to_diner_id']);
+        $page()->callAction('payDiner', ['diner_id' => $ana->id, 'to_diner_id' => $stranger->id, 'amount' => 5000, 'paid_on' => '2026-12-05'])->assertHasActionErrors(['to_diner_id']);
 
-        $this->assertFalse($other->fresh()->has_paid);
+        $this->assertSame(0, $bill->payments()->count());
+
+        // A payment of another bill is not removed from here.
+        $other = $stranger->bill->payments()->create(['diner_id' => $stranger->id, 'amount' => '1000', 'paid_on' => '2026-12-06']);
+        $page()->callAction(TestAction::make('removePayment')->arguments(['payment' => $other->id]));
+        $this->assertNotNull($other->fresh());
+    }
+
+    public function test_a_diner_with_payments_cannot_be_taken_off_the_bill(): void
+    {
+        $bill = $this->bill();
+        [$ana, $beto, $caro, $dani] = $bill->diners->all();
+        $bill->payments()->create(['diner_id' => $ana->id, 'amount' => '100000', 'paid_on' => '2026-12-01']);
+        $bill->payments()->create(['diner_id' => $beto->id, 'to_diner_id' => $caro->id, 'amount' => '5000', 'paid_on' => '2026-12-01']);
+        $this->actingAs(User::factory()->create());
+
+        $without = function (string $name) use ($bill) {
+            $page = Livewire::test(EditBill::class, ['record' => $bill->id]);
+            $state = array_filter($page->get('data.diners'), fn (array $row): bool => $row['name'] !== $name);
+
+            return $page->set('data.diners', $state)->call('save');
+        };
+
+        // Who paid, and who received, stay. Somebody with no money on record can go.
+        $without('Ana')->assertNotified('No se puede quitar a Ana');
+        $without('Caro')->assertNotified('No se puede quitar a Caro');
+        $this->assertSame(['Ana', 'Beto', 'Caro', 'Dani'], $bill->fresh()->diners->pluck('name')->all());
+
+        $without('Dani')->assertHasNoFormErrors();
+        $this->assertSame(['Ana', 'Beto', 'Caro'], $bill->fresh()->diners->pluck('name')->all());
+    }
+
+    public function test_deleting_a_bill_takes_its_payments_with_it(): void
+    {
+        $bill = $this->bill();
+        $bill->payments()->create(['diner_id' => $bill->diners[0]->id, 'to_diner_id' => $bill->diners[1]->id, 'amount' => '5000', 'paid_on' => '2026-12-01']);
+        $this->actingAs(User::factory()->create());
+
+        Livewire::test(EditBill::class, ['record' => $bill->id])->callAction('delete');
+
+        $this->assertSame([0, 0, 0], [Bill::count(), Diner::count(), Payment::count()]);
     }
 
     public function test_a_bill_without_payers_says_so(): void

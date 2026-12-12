@@ -45,10 +45,12 @@ app/
       RelationManagers/{Expenses,Payments,Participants,Proposals}RelationManager.php
   Modules/Dining/                        módulo de restaurante (namespace App\Modules\Dining)
     Models/{Bill,Diner,Cover}.php        la cuenta, quién está en la mesa y "X cubre un % de la cuenta de Y"
-    Support/BillSplit.php                el cálculo: cuánto paga cada comensal (puro, sin BD)
+    Models/Payment.php                   plata que se movió: al restaurante o de un comensal a otro
+    Support/BillSplit.php                el cálculo: cuánto le toca a cada comensal (puro, sin BD)
+    Support/BillAccounts.php             el cálculo: saldo de cada uno y quién le paga a quién (puro, sin BD)
     Support/BillSummary.php              lo que muestra la pantalla del reparto, ya formateado
     Filament/Resources/Bills/            /cuentas: lista, formulario con los comensales y las dos pestañas
-      Pages/BillSplitPage.php            /cuentas/{id}: el reparto, quién cubre a quién, "ya pagó"
+      Pages/BillSplitPage.php            /cuentas/{id}: cuentas de cada uno, pagos, quién le paga a quién
       Pages/{ListBills,CreateBill,EditBill}.php
   Modules/Budget/                        módulo de presupuesto (namespace App\Modules\Budget)
     Models/{Person,Category,Item,Expense}.php  personas con ingreso, categorías, ítems del presupuesto, gastos
@@ -75,6 +77,7 @@ database/
   migrations/2026_12_12_000002_*         access_token en participantes y trip_proposals
   migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
+  migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
   seeders/PaipaSeeder.php                viaje de ejemplo, solo local (make seed) y base de las pruebas
   seeders/BudgetSeeder.php               presupuesto de un hogar inventado: ídem
 resources/views/trips/
@@ -93,7 +96,8 @@ compose.yaml, Makefile                   entorno local
 tests/Unit/{Money,Settlement,Split}Test.php    aritmética; los números del Excel de Paipa como referencia
 tests/Feature/TripsTest.php              acceso, liquidación desde la BD, formularios del panel, enlace público
 tests/Unit/BillSplitTest.php             reparto de una cuenta: cupos, coberturas, redondeo, suma exacta
-tests/Feature/DiningTest.php             acceso, crear la cuenta con comensales, cubrir, marcar pagado
+tests/Unit/BillAccountsTest.php          saldos y pagos sugeridos: abono, resto, devolución, pago de más
+tests/Feature/DiningTest.php             acceso, crear la cuenta con comensales, cubrir, registrar pagos
 tests/Unit/{MonthReport,PasteImport}Test.php   el mes contra el presupuesto; filas pegadas desde Excel
 tests/Feature/BudgetTest.php             acceso, resumen del mes, gastos, presupuesto, importar
 ```
@@ -380,7 +384,8 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
 
 ## Restaurante
 
-Reparte la cuenta de un restaurante: quién está en la mesa, quién paga y cuánto pone cada uno.
+Reparte la cuenta de un restaurante y lleva sus cuentas: quién está en la mesa, cuánto le toca a cada uno,
+quién puso la plata (la reserva, el resto) y quién le debe a quién.
 
 ### Modelo de datos
 
@@ -398,7 +403,6 @@ erDiagram
     string name
     bool pays "si no paga, no tiene parte de la cuenta"
     decimal seats "cupos: 1, 2, 0.5…"
-    bool has_paid "ya entregó la plata; no cambia el reparto"
     int sort_order
   }
   dining_covers {
@@ -407,8 +411,18 @@ erDiagram
     bigint diner_id FK "a quién"
     decimal percent "de la cuenta de ese comensal"
   }
+  dining_payments {
+    bigint bill_id FK
+    bigint diner_id FK "quién puso la plata"
+    bigint to_diner_id FK "nullable; null = al restaurante"
+    decimal amount
+    date paid_on
+    string note "nullable; Reserva, resto de la cuenta…"
+  }
   dining_bills ||--o{ dining_diners : ""
   dining_bills ||--o{ dining_covers : ""
+  dining_bills ||--o{ dining_payments : ""
+  dining_diners ||--o{ dining_payments : "diner_id, to_diner_id"
   dining_diners ||--o{ dining_covers : "payer_id, diner_id"
 ```
 
@@ -431,13 +445,47 @@ pone cada uno. No toca la base de datos y nada de lo que calcula se guarda.
 Ejemplo (`DiningTest`): $ 330.000 entre Ana, Beto y Caro (1 cupo cada uno) y Dani invitado → $ 110.000 cada
 uno; si Ana cubre el 50 % de Beto: Ana $ 165.000, Beto $ 55.000, Caro $ 110.000.
 
+### Pagos y saldos
+
+Lo que le toca a cada uno no dice quién puso la plata. Eso son los **pagos** (`dining_payments`), lo único
+que se guarda además de las coberturas:
+
+- **Al restaurante** (`to_diner_id` nulo): el abono de la reserva, el resto de la cuenta. Uno por persona
+  que pagó. Lo puede hacer cualquiera de la mesa, también alguien marcado «No paga».
+- **Entre comensales**: quien le devuelve plata a quien puso de más. No cambia lo que le toca a nadie.
+
+`BillAccounts::compute()` (puro) cruza lo que le toca a cada uno con los pagos:
+
+1. **Saldo** = pagado al restaurante − lo que le toca + lo que entregó a otros − lo que recibió.
+   Positivo: le deben. Negativo: debe. Cero: a paz y salvo.
+2. **Quién le paga a quién.** Deudores contra acreedores, de mayor a menor (en empate, el orden de la
+   mesa). Lo que aún se le debe al restaurante es un acreedor más, el último: primero se le devuelve a
+   quien puso plata de más y el resto va al restaurante. Así cada peso pendiente tiene destino.
+3. **Pago de más.** Si los pagos al restaurante superan la cuenta, se avisa en vez de bloquear: puede ser
+   un error de digitación o una propina que falta subir.
+
+Ejemplo (`DiningTest`, `BillAccountsTest`): $ 330.000, Ana, Beto y Caro a $ 110.000. Ana abona $ 100.000
+de reserva y Beto paga los $ 230.000 restantes → Ana debe $ 10.000, a Beto le deben $ 120.000, Caro debe
+$ 110.000; sugerido: Caro → Beto $ 110.000 y Ana → Beto $ 10.000. Caro le devuelve a Beto → queda solo
+Ana → Beto $ 10.000.
+
+Un comensal con pagos no se puede quitar de la cuenta (`RESTRICT`; `EditBill` lo dice antes de guardar):
+hay que quitar primero sus pagos o dejarlo con «Paga» apagado. Al borrar una cuenta, el modelo borra
+primero sus pagos.
+
 ### Pantallas
 
 - **Crear / Datos de la cuenta**: valor, propina (el botón de la casilla pone el 10 %) y los comensales en
   una lista: nombre, «Paga» y cupos (solo si paga). Al guardar abre el reparto.
-- **Reparto** (`BillSplitPage`): total, valor de un cupo y lo que falta por recoger; por comensal, lo que
-  pone y de dónde sale (su cupo, lo que cubre, lo que le cubren), con «Ya pagó»; la lista de coberturas con
-  «Cubrir la cuenta de otro»; y un texto listo para copiar al chat del grupo.
+- **Reparto** (`BillSplitPage`):
+  - totales: a repartir, valor de un cupo, pagado al restaurante y lo que falta pagarle;
+  - **Cuentas de cada uno**: lo que le toca y de dónde sale (su cupo, lo que cubre, lo que le cubren), lo
+    que ya puso y su saldo («Debe», «Le deben», «A paz y salvo»);
+  - **Pagos**: la lista de movimientos con «Quitar», y los botones «Pago al restaurante» (propone lo que
+    falta) y «Pago entre comensales»;
+  - **Quién le paga a quién**: cada línea con «Registrar pago», que abre el formulario ya lleno;
+  - **Quién cubre a quién** y el texto para copiar al chat del grupo, que con pagos incluye cómo queda
+    cada uno y lo pendiente.
 - No hay página pública ni enlace: el reparto se comparte copiando el texto.
 
 ## Presupuesto

@@ -1,20 +1,21 @@
 <x-filament-panels::page>
     <div class="trip-summary">
-        @if ($summary->warning)
-            <p class="trip-notice"><span>{{ $summary->warning }}</span></p>
-        @endif
+        @foreach ($summary->warnings as $warning)
+            <p class="trip-notice"><span>{{ $warning }}</span></p>
+        @endforeach
 
-        <dl class="trip-totals">
+        <dl class="trip-totals trip-totals-3">
             @foreach ($summary->totals as $total)
                 <div class="trip-total">
                     <dt>{{ $total['label'] }}</dt>
-                    <dd>{{ $total['value'] }}</dd>
+                    <dd @class(['trip-plus' => $total['tone'] === 'plus', 'trip-minus' => $total['tone'] === 'minus'])>{{ $total['value'] }}</dd>
                 </div>
             @endforeach
         </dl>
 
         <section class="trip-card">
-            <h2>Cuánto paga cada uno</h2>
+            <h2>Cuentas de cada uno</h2>
+            <p class="trip-muted">Lo que le toca a cada uno, lo que ya puso y cómo queda.</p>
             @if ($summary->rows)
                 <ul class="trip-rows">
                     @foreach ($summary->rows as $row)
@@ -24,22 +25,19 @@
                                     <strong>{{ $row['name'] }}</strong>
                                     @if (! $row['pays'])
                                         <span class="trip-tag trip-tag-wait">No paga</span>
-                                    @elseif ($row['has_paid'])
-                                        <span class="trip-tag">Ya pagó</span>
                                     @endif
                                 </span>
                                 @foreach ($row['detail'] as $line)
                                     <span class="trip-muted">{{ $line }}</span>
                                 @endforeach
+                                @foreach ($row['moved'] as $line)
+                                    <span class="trip-moved">{{ $line }}</span>
+                                @endforeach
                             </div>
-                            <div class="trip-row-side">
+                            <div class="trip-row-side trip-row-stack">
+                                <span class="trip-muted">Le toca</span>
                                 <span class="trip-amount">{{ $row['due'] }}</span>
-                                {{-- Rendered straight in Blade, an action ignores its own visible(): check here. --}}
-                                @if ($row['due_cents'] > 0)
-                                    <span class="trip-row-actions">
-                                        {{ ($this->togglePaidAction)(['diner' => $row['id'], 'paid' => $row['has_paid']]) }}
-                                    </span>
-                                @endif
+                                <span @class(['trip-tag', 'trip-tag-no' => $row['balance_cents'] < 0, 'trip-tag-wait' => $row['balance_cents'] > 0])>{{ $row['balance'] }}</span>
                             </div>
                         </li>
                     @endforeach
@@ -48,6 +46,71 @@
                 <p class="trip-empty">Sin comensales todavía.</p>
             @endif
         </section>
+
+        @if ($summary->rows)
+            <section class="trip-card">
+                <h2>Pagos</h2>
+                <p class="trip-muted">La plata que de verdad se movió: quién le pagó al restaurante (la reserva, el resto) y quién le devolvió a quién.</p>
+                @if ($summary->payments)
+                    <ul class="trip-rows">
+                        @foreach ($summary->payments as $payment)
+                            <li class="trip-row">
+                                <div class="trip-row-main trip-row-stack">
+                                    <strong>{{ $payment['text'] }}</strong>
+                                    <span class="trip-muted">{{ $payment['about'] }}</span>
+                                </div>
+                                <div class="trip-row-side">
+                                    <span class="trip-amount">{{ $payment['amount'] }}</span>
+                                    <span class="trip-row-actions">{{ ($this->removePaymentAction)(['payment' => $payment['id']]) }}</span>
+                                </div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @else
+                    <p class="trip-empty">Todavía no hay pagos registrados.</p>
+                @endif
+                <div class="trip-link-actions trip-card-foot">
+                    {{ ($this->payRestaurantAction)(['cents' => $summary->left ?: null]) }}
+                    {{-- Rendered straight in Blade, an action ignores its own visible(): check here. --}}
+                    @if (count($summary->rows) >= 2)
+                        {{ $this->payDinerAction }}
+                    @endif
+                </div>
+            </section>
+        @endif
+
+        @if ($summary->ready)
+            <section class="trip-card">
+                <h2>Quién le paga a quién</h2>
+                @if ($summary->transfers)
+                    <p class="trip-muted">Con estos pagos todos quedan a paz y salvo. Se recalcula con cada pago que registres.</p>
+                    <ul class="trip-rows">
+                        @foreach ($summary->transfers as $transfer)
+                            <li class="trip-row">
+                                <div class="trip-row-main">
+                                    <strong>{{ $transfer['from'] }}</strong>
+                                    <span class="trip-arrow" aria-hidden="true">→</span>
+                                    <span class="trip-sr">le paga a</span>
+                                    <strong>{{ $transfer['to'] }}</strong>
+                                </div>
+                                <div class="trip-row-side">
+                                    <span class="trip-amount">{{ $transfer['amount'] }}</span>
+                                    <span class="trip-row-actions">
+                                        @if ($transfer['to_id'])
+                                            {{ ($this->payDinerAction)(['line' => true, 'from' => $transfer['from_id'], 'to' => $transfer['to_id'], 'cents' => $transfer['cents']]) }}
+                                        @else
+                                            {{ ($this->payRestaurantAction)(['line' => true, 'from' => $transfer['from_id'], 'cents' => $transfer['cents']]) }}
+                                        @endif
+                                    </span>
+                                </div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @else
+                    <p class="trip-empty">Nadie le debe a nadie: todos a paz y salvo.</p>
+                @endif
+            </section>
+        @endif
 
         <section class="trip-card">
             <h2>Quién cubre a quién</h2>
@@ -79,7 +142,7 @@
             </div>
         </section>
 
-        @if (! $summary->warning)
+        @if ($summary->ready)
             <section class="trip-card">
                 <h2>Para enviar al grupo</h2>
                 <div class="trip-share" x-data="{ copied: false }">

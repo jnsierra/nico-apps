@@ -11,6 +11,7 @@ use App\Support\Money;
 use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -20,8 +21,8 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 
 /**
- * First screen of a bill: what each diner hands over. Nothing here is stored but the covers and the
- * "already paid" ticks; the amounts are computed on every load.
+ * First screen of a bill: what is each diner's part, the money that moved and who still owes whom.
+ * Covers and payments are stored; every amount and balance is computed on every load.
  */
 class BillSplitPage extends Page
 {
@@ -121,17 +122,92 @@ class BillSplitPage extends Page
             ->action(fn (array $arguments) => $this->bill()->covers()->whereKey($arguments['cover'] ?? null)->delete());
     }
 
-    /** Ticks a diner as "already handed the money over", or unticks them. */
-    public function togglePaidAction(): Action
+    /** Money paid to the restaurant: the deposit to book, the bill at the table. */
+    public function payRestaurantAction(): Action
     {
-        return Action::make('togglePaid')
-            ->label(fn (array $arguments): string => empty($arguments['paid']) ? 'Ya pagó' : 'Deshacer')
-            ->icon(fn (array $arguments): Heroicon => empty($arguments['paid']) ? Heroicon::OutlinedCheck : Heroicon::OutlinedArrowUturnLeft)
+        return self::asLineButton(Action::make('payRestaurant'), 'Pago al restaurante', Heroicon::OutlinedBanknotes, 'primary')
+            ->modalHeading('Registrar un pago al restaurante')
+            ->modalDescription('Quién puso la plata y cuánto: el abono de la reserva, el resto de la cuenta… Uno por cada persona que pagó.')
+            ->modalSubmitActionLabel('Guardar')
+            ->modalWidth('lg')
+            ->fillForm(fn (array $arguments): array => [
+                'diner_id' => $arguments['from'] ?? null,
+                'amount' => isset($arguments['cents']) ? (float) Money::fromCents((int) $arguments['cents']) : null,
+                'paid_on' => today()->toDateString(),
+            ])
+            ->schema([
+                Select::make('diner_id')->label('Quién pagó')->options(fn (): array => $this->diners())->required(),
+                TextInput::make('amount')->label('Cuánto')->numeric()->required()->minValue(0.01)->step(0.01),
+                DatePicker::make('paid_on')->label('Fecha')->required(),
+                TextInput::make('note')->label('Concepto')->placeholder('Reserva, resto de la cuenta…')->maxLength(255),
+            ])
+            ->action(function (array $data): void {
+                $this->bill()->payments()->create($data);
+                Notification::make()->title('Pago registrado')->success()->send();
+            });
+    }
+
+    /** Money one diner hands to another: giving back what somebody else put up. */
+    public function payDinerAction(): Action
+    {
+        return self::asLineButton(Action::make('payDiner'), 'Pago entre comensales', Heroicon::OutlinedArrowsRightLeft, 'gray')
+            ->modalHeading('Registrar un pago entre comensales')
+            ->modalDescription('Para cuando alguien le devuelve plata a quien pagó de más. No cambia lo que le toca a cada uno, solo quién le debe a quién.')
+            ->modalSubmitActionLabel('Guardar')
+            ->modalWidth('lg')
+            ->fillForm(fn (array $arguments): array => [
+                'diner_id' => $arguments['from'] ?? null,
+                'to_diner_id' => $arguments['to'] ?? null,
+                'amount' => isset($arguments['cents']) ? (float) Money::fromCents((int) $arguments['cents']) : null,
+                'paid_on' => today()->toDateString(),
+            ])
+            ->schema([
+                Select::make('diner_id')->label('Quién entrega la plata')->options(fn (): array => $this->diners())->required(),
+                Select::make('to_diner_id')->label('Quién la recibe')->options(fn (): array => $this->diners())->required()
+                    ->different('diner_id')
+                    ->validationMessages(['different' => 'Elige a otra persona: nadie se paga a sí mismo.']),
+                TextInput::make('amount')->label('Cuánto')->numeric()->required()->minValue(0.01)->step(0.01),
+                DatePicker::make('paid_on')->label('Fecha')->required(),
+                TextInput::make('note')->label('Concepto')->maxLength(255),
+            ])
+            ->action(function (array $data): void {
+                $this->bill()->payments()->create($data);
+                Notification::make()->title('Pago registrado')->success()->send();
+            });
+    }
+
+    /**
+     * The two payment forms are drawn twice: as buttons of the "Pagos" card, and next to each suggested
+     * payment ("line" argument), small and already filled in.
+     */
+    private static function asLineButton(Action $action, string $label, Heroicon $icon, string $color): Action
+    {
+        $line = fn (array $arguments): bool => ! empty($arguments['line']);
+
+        return $action
+            ->label(fn (array $arguments): string => $line($arguments) ? 'Registrar pago' : $label)
+            ->icon(fn (array $arguments): Heroicon => $line($arguments) ? Heroicon::OutlinedCheck : $icon)
+            ->color(fn (array $arguments): string => $line($arguments) ? 'gray' : $color)
+            ->size(fn (array $arguments): string => $line($arguments) ? 'sm' : 'md');
+    }
+
+    public function removePaymentAction(): Action
+    {
+        return Action::make('removePayment')
+            ->label('Quitar')
+            ->icon(Heroicon::OutlinedXMark)
             ->size('sm')
             ->color('gray')
-            ->action(function (array $arguments): void {
-                $diner = $this->bill()->diners()->whereKey($arguments['diner'] ?? null)->first();
-                $diner?->update(['has_paid' => ! $diner->has_paid]);
-            });
+            ->requiresConfirmation()
+            ->modalHeading('Quitar este pago')
+            ->modalDescription('Las cuentas vuelven a quedar como si esa plata no se hubiera movido.')
+            ->modalSubmitActionLabel('Quitar')
+            ->action(fn (array $arguments) => $this->bill()->payments()->whereKey($arguments['payment'] ?? null)->delete());
+    }
+
+    /** id => name of everybody at the table: anybody can put money up, even who does not pay a part. */
+    private function diners(): array
+    {
+        return $this->bill()->diners()->pluck('name', 'id')->all();
     }
 }

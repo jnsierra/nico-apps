@@ -4,35 +4,47 @@ namespace App\Modules\Dining\Support;
 
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
+use App\Modules\Dining\Models\Payment;
 use App\Support\Money;
 
 /** What the split page of a bill shows, already formatted. */
 final class BillSummary
 {
     /**
-     * @param  list<array{label: string, value: string}>  $totals
-     * @param  list<array{id: int, name: string, pays: bool, has_paid: bool, due_cents: int, due: string, detail: list<string>}>  $rows
+     * @param  list<array{label: string, value: string, tone: ?string}>  $totals
+     * @param  list<array{id: int, name: string, pays: bool, due: string, detail: list<string>, moved: list<string>, balance_cents: int, balance: string}>  $rows
      * @param  list<array{id: int, text: string, amount: ?string, active: bool}>  $covers
+     * @param  list<array{id: int, text: string, about: string, amount: string}>  $payments
+     * @param  list<array{from_id: int, to_id: int, from: string, to: string, cents: int, amount: string}>  $transfers  to_id 0 = the restaurant
+     * @param  list<string>  $warnings
+     * @param  int  $left  cents the restaurant is still owed
      */
     private function __construct(
         public readonly Bill $bill,
         public readonly array $totals,
         public readonly array $rows,
         public readonly array $covers,
-        public readonly ?string $warning,
+        public readonly array $payments,
+        public readonly array $transfers,
+        public readonly array $warnings,
+        public readonly bool $ready,
+        public readonly int $left,
         public readonly string $text,
     ) {}
 
     public static function for(Bill $bill): self
     {
-        $bill->load(['diners', 'covers']);
+        $bill->load(['diners', 'covers', 'payments']);
         $split = $bill->split();
-        $names = $bill->diners->pluck('name', 'id');
+        $accounts = $bill->accounts($split);
+        $names = $bill->diners->pluck('name', 'id')->all() + [BillAccounts::RESTAURANT => 'el restaurante'];
         $money = fn (int $cents): string => Money::format($cents);
         $percent = fn (int $hundredths): string => Money::formatWeight($hundredths).' %';
+        $hasPayments = $bill->payments->isNotEmpty();
 
-        $rows = $bill->diners->map(function (Diner $diner) use ($split, $names, $money, $percent): array {
+        $rows = $bill->diners->map(function (Diner $diner) use ($split, $accounts, $names, $money, $percent): array {
             $row = $split->rows[$diner->id];
+            $account = $accounts->rows[$diner->id];
             $detail = [];
 
             if (! $diner->pays) {
@@ -51,9 +63,21 @@ final class BillSummary
                 $detail[] = '− '.$names[$line['payer']].' le cubre el '.$percent($line['percent']).' · '.$money($line['cents']);
             }
 
+            $moved = array_values(array_filter([
+                $account['paid'] ? 'Pagó al restaurante '.$money($account['paid']) : null,
+                $account['given'] ? 'Les dio a otros '.$money($account['given']) : null,
+                $account['received'] ? 'Recibió de otros '.$money($account['received']) : null,
+            ]));
+
             return [
-                'id' => $diner->id, 'name' => $diner->name, 'pays' => $diner->pays, 'has_paid' => $diner->has_paid,
-                'due_cents' => $row['due'], 'due' => $money($row['due']), 'detail' => $detail,
+                'id' => $diner->id, 'name' => $diner->name, 'pays' => $diner->pays,
+                'due' => $money($row['due']), 'detail' => $detail, 'moved' => $moved,
+                'balance_cents' => $account['balance'],
+                'balance' => match (true) {
+                    $account['balance'] < 0 => 'Debe '.$money(-$account['balance']),
+                    $account['balance'] > 0 => 'Le deben '.$money($account['balance']),
+                    default => 'A paz y salvo',
+                },
             ];
         })->all();
 
@@ -71,31 +95,64 @@ final class BillSummary
             'active' => isset($applied[$cover->payer_id.'-'.$cover->diner_id]),
         ])->all();
 
-        $collected = array_sum(array_map(fn (array $row): int => $row['has_paid'] ? $row['due_cents'] : 0, $rows));
+        $payments = $bill->payments->map(fn (Payment $payment): array => [
+            'id' => $payment->id,
+            'text' => $names[$payment->diner_id].($payment->to_diner_id ? ' le dio a '.$names[$payment->to_diner_id] : ' pagó al restaurante'),
+            'about' => $payment->paid_on->translatedFormat('j M Y').($payment->note ? ' · '.$payment->note : ''),
+            'amount' => $money(Money::toCents($payment->amount)),
+        ])->all();
+
+        $transfers = array_map(fn (array $line): array => [
+            'from_id' => $line['from'], 'to_id' => $line['to'], 'from' => $names[$line['from']], 'to' => $names[$line['to']],
+            'cents' => $line['cents'], 'amount' => $money($line['cents']),
+        ], $accounts->transfers);
+
         $tip = Money::toCents($bill->tip);
-
-        $totals = [['label' => 'Total a repartir', 'value' => $money($split->total)]];
+        $totals = [['label' => 'Total a repartir', 'value' => $money($split->total), 'tone' => null]];
         if ($tip > 0) {
-            $totals[] = ['label' => 'De eso, propina', 'value' => $money($tip)];
+            $totals[] = ['label' => 'De eso, propina', 'value' => $money($tip), 'tone' => null];
         }
-        $totals[] = ['label' => 'Valor de un cupo', 'value' => $split->perSeat() === null ? '—' : $money($split->perSeat())];
-        $totals[] = ['label' => 'Falta por recoger', 'value' => $money($split->total - $split->unassigned - $collected)];
+        $totals[] = ['label' => 'Valor de un cupo', 'value' => $split->perSeat() === null ? '—' : $money($split->perSeat()), 'tone' => null];
+        $totals[] = ['label' => 'Pagado al restaurante', 'value' => $money($accounts->paid), 'tone' => null];
+        $restaurantLeft = $split->total - $accounts->paid;
+        $totals[] = $restaurantLeft < 0
+            ? ['label' => 'Pagado de más al restaurante', 'value' => $money(-$restaurantLeft), 'tone' => 'minus']
+            : ['label' => 'Falta pagarle al restaurante', 'value' => $money($restaurantLeft), 'tone' => $restaurantLeft === 0 ? 'plus' : null];
 
-        $warning = match (true) {
-            $bill->diners->isEmpty() => 'Agrega los comensales en «Datos de la cuenta».',
-            $split->unassigned > 0 => 'Nadie paga todavía: marca al menos un comensal con «Paga» y un cupo.',
-            default => null,
-        };
+        $ready = $bill->diners->isNotEmpty() && $split->unassigned === 0;
+        $warnings = array_values(array_filter([
+            $bill->diners->isEmpty() ? 'Agrega los comensales en «Datos de la cuenta».' : null,
+            $bill->diners->isNotEmpty() && $split->unassigned > 0 ? 'Nadie paga todavía: marca al menos un comensal con «Paga» y un cupo.' : null,
+            $restaurantLeft < 0 ? 'Los pagos al restaurante suman '.$money(-$restaurantLeft).' más que la cuenta. Revisa los pagos, o sube el valor o la propina si de verdad se pagó eso.' : null,
+        ]));
 
         $lines = [$bill->name.' · '.$bill->eaten_on->translatedFormat('j M Y'), 'Total: '.$money($split->total).($tip > 0 ? ' (con propina)' : '')];
         foreach ($rows as $row) {
-            if ($row['due_cents'] > 0) {
-                $lines[] = $row['name'].': '.$row['due'];
+            $account = $accounts->rows[$row['id']];
+            if ($account['due'] === 0 && $account['balance'] === 0 && ! $account['paid'] && ! $account['given'] && ! $account['received']) {
+                continue;
             }
+            // Before any money is on record the text is just the split; after, it is the accounts.
+            $lines[] = $row['name'].': '.($hasPayments
+                ? 'le toca '.$row['due']
+                    .($account['paid'] ? ', pagó al restaurante '.$money($account['paid']) : '')
+                    .($account['given'] ? ', les dio a otros '.$money($account['given']) : '')
+                    .($account['received'] ? ', recibió de otros '.$money($account['received']) : '')
+                    .' → '.mb_strtolower(mb_substr($row['balance'], 0, 1)).mb_substr($row['balance'], 1)
+                : $row['due']);
+        }
+        if ($hasPayments && $transfers) {
+            $lines[] = '';
+            $lines[] = 'Para quedar a paz y salvo:';
+            foreach ($transfers as $line) {
+                $lines[] = $line['from'].' → '.$line['to'].': '.$line['amount'];
+            }
+        } elseif ($hasPayments && $ready && $restaurantLeft === 0) {
+            $lines[] = '';
+            $lines[] = 'Todos a paz y salvo.';
         }
 
-        // Money::format joins symbol and number with a non-breaking space; a chat app shows it fine,
-        // but a plain space pastes better everywhere.
-        return new self($bill, $totals, $rows, $covers, $warning, str_replace("\u{a0}", ' ', implode("\n", $lines)));
+        // Money::format joins symbol and number with a non-breaking space; a plain space pastes better everywhere.
+        return new self($bill, $totals, $rows, $covers, $payments, $transfers, $warnings, $ready, max(0, $restaurantLeft), str_replace("\u{a0}", ' ', implode("\n", $lines)));
     }
 }

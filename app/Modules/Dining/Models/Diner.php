@@ -10,13 +10,13 @@ class Diner extends Model
 {
     protected $table = 'dining_diners';
 
-    protected $fillable = ['bill_id', 'name', 'pays', 'seats', 'has_paid', 'sort_order'];
+    protected $fillable = ['bill_id', 'name', 'pays', 'seats', 'sort_order'];
 
-    protected $attributes = ['pays' => true, 'seats' => 1, 'has_paid' => false];
+    protected $attributes = ['pays' => true, 'seats' => 1];
 
     protected function casts(): array
     {
-        return ['pays' => 'boolean', 'seats' => 'decimal:2', 'has_paid' => 'boolean'];
+        return ['pays' => 'boolean', 'seats' => 'decimal:2'];
     }
 
     public function bill(): BelongsTo

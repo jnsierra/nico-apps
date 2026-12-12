@@ -3,8 +3,10 @@
 namespace App\Modules\Dining\Filament\Resources\Bills\Pages;
 
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
+use App\Modules\Dining\Models\Payment;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Support\Icons\Heroicon;
 
@@ -32,8 +34,37 @@ class EditBill extends EditRecord
         return [
             DeleteAction::make()
                 ->modalHeading('Borrar la cuenta')
-                ->modalDescription('Se borran también sus comensales. No se puede deshacer.'),
+                ->modalDescription('Se borran también sus comensales y los pagos registrados. No se puede deshacer.'),
         ];
+    }
+
+    /**
+     * A diner with payments on record cannot be taken off the list: the database would refuse, and the
+     * accounts would lose money that really moved. Say so before saving anything.
+     */
+    protected function beforeSave(): void
+    {
+        $kept = [];
+        foreach (array_keys($this->data['diners'] ?? []) as $key) {
+            if (preg_match('/^record-(\d+)$/', (string) $key, $match)) {
+                $kept[] = (int) $match[1];
+            }
+        }
+
+        $blocked = $this->getRecord()->diners()->whereNotIn('id', $kept)
+            ->where(fn ($query) => $query
+                ->whereIn('id', Payment::where('bill_id', $this->getRecord()->id)->select('diner_id'))
+                ->orWhereIn('id', Payment::where('bill_id', $this->getRecord()->id)->whereNotNull('to_diner_id')->select('to_diner_id')))
+            ->pluck('name');
+
+        if ($blocked->isNotEmpty()) {
+            Notification::make()->danger()
+                ->title('No se puede quitar a '.$blocked->join(', ', ' ni a '))
+                ->body('Tiene pagos registrados en esta cuenta. Quita primero esos pagos en «Reparto», o déjalo en la lista y desmarca «Paga».')
+                ->persistent()->send();
+
+            $this->halt();
+        }
     }
 
     protected function getRedirectUrl(): string

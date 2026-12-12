@@ -21,7 +21,9 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   quantico). Se publica con `git push` + `./deploy.sh`; ver [docs/despliegue.md](docs/despliegue.md).
 - **Restaurante y Presupuesto (hechos y publicados, 2026-12-12):**
   - *Restaurante* (`/cuentas`): una cuenta, sus comensales marcados "paga / no paga", cupos para quien paga
-    y "X cubre un % de la cuenta de Y".
+    y "X cubre un % de la cuenta de Y". También lleva los pagos: quién
+    le pagó al restaurante (reserva, resto), quién le devolvió a quién, saldo de cada uno y quién le paga a
+    quién.
   - *Presupuesto* (`/presupuesto`): personas con ingreso, categorías, ítems del presupuesto mensual, gastos
     por mes y el resumen del mes (presupuesto contra gastado, pagado/pendiente, balance por persona). Reemplaza
     el Excel `Presupuesto_Mensual.xlsx`; los datos se pegan desde Excel con «Importar».
@@ -69,8 +71,10 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Dividir una suma por pesos siempre es `App\Support\Allocation::byWeight()` (resto mayor, suma exacta):
   no escribir otro reparto. Dentro de Viajes, repartir a mano pasa por `Split` (aritmética pura) y
   `SplitEditor` (las casillas del formulario).
-- Lo calculado no se guarda en ningún módulo: el reparto de una cuenta es `BillSplit` y el resumen de un mes
-  es `MonthReport`, clases puras con pruebas, igual que `Settlement`.
+- Lo calculado no se guarda en ningún módulo: el reparto de una cuenta es `BillSplit`, sus saldos son
+  `BillAccounts` y el resumen de un mes es `MonthReport`, clases puras con pruebas, igual que `Settlement`.
+- Restaurante: la plata que se movió siempre es un pago (`dining_payments`; `to_diner_id` nulo = al
+  restaurante). No hay marcas de "ya pagó": el saldo sale de los pagos.
 - Presupuesto: el mes de un gasto es su `period` (`2026-06`), no el mes de su fecha (el mes del hogar
   arranca con la quincena). El dueño «Ambos» es `person_id` nulo. Hay un solo presupuesto para todos los
   meses.
