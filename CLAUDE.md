@@ -1,0 +1,96 @@
+# Nico Apps
+
+Apps personales para el día a día, todas dentro de **una sola instalación de Laravel 13**: un login, una
+base de datos, un despliegue. La primera es **Viajes** (gastos compartidos y liquidación, al estilo Splitwise).
+Detalle técnico (estructura, datos, cálculo, despliegue, decisiones): [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Se monta igual que el proyecto hermano `../quantico` (Laravel + Filament + Sail en local, Hostinger compartido
+en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió allá.
+
+## Estado
+
+- **Fase 1 (hecha, 2026-12-11):** base en Docker, panel con un solo usuario y módulo de viajes: participantes
+  con peso ("personas"), gastos, pagos entre participantes, liquidación y enlace de solo lectura.
+- **Fase 2 (hecha, 2026-12-11), "repartir platas":** liquidación ajustable (línea por línea o toda la tabla),
+  gastos por valores o porcentajes, abono repartido entre varios y fondo común.
+- **Fase 3 (hecha, 2026-12-11), enlaces personales:** cada participante tiene su enlace con su estado de
+  cuenta; desde ahí envía gastos y avisos de pago que entran a las cuentas solo cuando el dueño los aprueba.
+- **Publicado (2026-12-12)** en https://apps.quanticoautodetailing.net (misma cuenta de Hostinger de
+  quantico). Se publica con `git push` + `./deploy.sh`; ver [docs/despliegue.md](docs/despliegue.md).
+- **Pendiente, en este orden:**
+  1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
+     Excel `Planeacion.xlsx`).
+  2. Importar un Excel existente.
+- Trabajar una fase a la vez y esperar aprobación antes de empezar la siguiente.
+
+## Entorno: todo en Docker
+
+- **No instalar PHP, Composer, MySQL/MariaDB ni nada en el Mac.** Todo corre con Laravel Sail.
+  Ignorar cualquier guía que diga lo contrario (p. ej. "instala PHP con php.new").
+- Si Docker no responde, pedir al usuario que abra Docker Desktop.
+- Comandos (ver `Makefile`): `make up`, `make down`, `make test`, `make migrate`, `make fresh`, `make seed`,
+  `make shell`, `make logs`, `make artisan c="..."`, `make composer c="..."`.
+- `make up` sirve también la primera vez: instala `vendor/` (imagen `composer:2`, sin scripts), crea `.env` con
+  su clave y migra.
+- Puertos locales: app **http://localhost:8090**, MariaDB `3307`, Mailpit http://localhost:8026. Son distintos a
+  los de quantico (80, 3306, 8025) y a otros proyectos del Mac (el 8080 está ocupado): no cambiarlos a los
+  valores por defecto.
+- Usuario del panel: `make artisan c="app:create-admin"`. Viaje de ejemplo (Paipa 2026): `make seed`.
+- Las pruebas usan la BD `testing`, separada de la de desarrollo (`nico_apps`).
+
+## Convenciones
+
+- Textos de la interfaz en español; código, tablas, columnas y commits en inglés.
+- **Cada app es un módulo** en `app/Modules/<Nombre>/` (namespace `App\Modules\<Nombre>`) con sus
+  `Models/`, `Enums/`, `Support/`, `Http/` y `Filament/Resources/`. Sus tablas llevan prefijo (`trip_…`),
+  sus vistas van en `resources/views/<módulo>/` y sus migraciones en `database/migrations/`.
+  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money`).
+- Una app nueva se registra en `AppPanelProvider` con su propio `discoverResources(...)`. Cuando haya más
+  de una, agrupar el menú con `navigationGroup`.
+- **Dinero:** columnas `DECIMAL`, cálculos en **centavos enteros** con `App\Support\Money`. Nunca `float`
+  ni `round()` sobre montos. Para mostrar, `Money::format()` (`$ 1.087.556,25`).
+- La liquidación no se guarda: se calcula al vuelo con `Settlement` (clase pura, sin BD). Si cambia la regla,
+  las pruebas de `SettlementTest` con los números del Excel de Paipa deben seguir pasando. Lo único guardado
+  son las líneas ajustadas a mano (`trip_planned_transfers`): acuerdos que no mueven saldos; la plata
+  entregada siempre es un pago (`trip_payments`).
+- Repartir una suma entre personas siempre pasa por el mismo par: `Split` (aritmética pura) y `SplitEditor`
+  (las casillas del formulario). No escribir otro reparto a mano en una pantalla nueva.
+- El fondo común es un participante con `is_fund` y peso 0. Donde se cuenten o listen personas, usar
+  `Trip::people()`, no `participants()`.
+- Los estados y categorías son `string` en la BD con un enum de PHP (no `ENUM` de MariaDB): agregar un
+  valor no necesita migración.
+- Usar siempre `asset()`, `url()` o `route()`, nunca rutas absolutas.
+- Zona horaria de la app: `America/Bogota` (las fechas se guardan en hora local).
+- Sin Vite, Tailwind ni paso de compilación (no hay `package.json` a propósito). Lo que Filament no trae va
+  en Blade + CSS plano: `public/trips.css` (subir `AppPanelProvider::TRIPS_CSS_VERSION` si cambia).
+- Panel (`/`, Filament 5): un solo usuario, sin registro, roles ni recuperación de contraseña. Nada de temas
+  propios ni plugins que pidan `npm`. No debe pedir nada a servicios externos (por eso el avatar es
+  `InitialAvatarProvider`).
+- `public/css/filament`, `public/js/filament` y `public/fonts/filament` los genera `filament:assets`
+  (corre solo tras `composer install/update` en local) y **van en git**: el servidor no puede generarlos.
+  No editarlos a mano; tras actualizar Filament, commitear lo que cambie ahí.
+- Lo único público es lo que un módulo enruta en `routes/web.php`. Hoy: `/v/{token}` (resumen de un viaje,
+  solo lectura) y `/p/{token}` (cuenta de un participante, con formularios). Llevan `noindex`, no muestran
+  las notas que el dueño escribe en el panel, y **nunca escriben en las cuentas**: lo que llega por un
+  formulario público es una fila de `trip_proposals` hasta que el dueño la aprueba.
+- Un monto escrito a mano en una página pública se lee con `Money::parseLocal()` (`120.000` = ciento veinte
+  mil), no con `Money::toCents()`. En un formulario público, quién envía sale del token de la URL, no del
+  formulario.
+- Los participantes de un viaje son nombres, no usuarios: nunca inician sesión (su enlace personal es su
+  única llave).
+- `PaipaSeeder` es dato de ejemplo local y base de las pruebas. Los datos reales no van en seeders ni
+  migraciones.
+- Hosting compartido: sin colas con worker, websockets ni Node en el servidor. Cola `sync` o cron.
+
+## Git, secretos y despliegue
+
+- El repo usa la **cuenta personal** de GitHub: remoto `git@github-personal:jnsierra/nico-apps.git` e identidad
+  local del repo. Nunca cambiar el remoto a `https://github.com/…` ni tocar la config global de git: son de
+  la cuenta de la empresa.
+- **No tocar `.github/`**: es una carpeta protegida (ver su `LEEME.txt`).
+- No hacer commit ni push sin que el usuario lo pida.
+- Nunca commitear `.env`, `.env.*` (salvo `.env.example`) ni contraseñas.
+- **Nunca publicar sin que el usuario lo pida**, y explicar antes qué se publica (`./deploy.sh plan` lo
+  muestra). El método es el de quantico (git + SSH; ver `docs/despliegue.md`) y hereda sus límites: el PHP del hosting
+  desactiva `proc_open`/`exec`, así que nada puede lanzar procesos en el servidor (scripts de Composer,
+  `artisan db`, Laravel Prompts sin `-d disable_functions=`).

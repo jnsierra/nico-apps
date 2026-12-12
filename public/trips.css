@@ -1,0 +1,106 @@
+/*
+ * Trips: settlement screen of the panel and the read-only page (/v/{token}).
+ * Plain CSS, no build step. Bump AppPanelProvider::TRIPS_CSS_VERSION after changing it.
+ */
+.trip-summary {
+    --trip-ink: #18181b;
+    --trip-muted: #6b7280;
+    --trip-line: #e5e7eb;
+    --trip-card: #fff;
+    --trip-accent: #0f766e;
+    --trip-plus: #0f766e;
+    --trip-minus: #b42318;
+    display: grid;
+    gap: 1.25rem;
+    color: var(--trip-ink);
+}
+
+.trip-public {
+    margin: 0;
+    background: #f5f5f4;
+    color-scheme: light;
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+.trip-public .trip-summary { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.trip-header h1 { margin: 0; font-size: 1.6rem; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+.trip-header p { margin: 0.25rem 0 0; }
+.trip-footer { font-size: 0.8125rem; text-align: center; }
+
+.trip-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; margin: 0; }
+@media (min-width: 64rem) { .trip-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.trip-total { background: var(--trip-card); border: 1px solid var(--trip-line); border-radius: 0.75rem; padding: 0.875rem 1rem; min-width: 0; }
+.trip-total dt { font-size: 0.8125rem; color: var(--trip-muted); }
+.trip-total dd { margin: 0.125rem 0 0; font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (min-width: 30rem) { .trip-total dd { font-size: 1.25rem; } }
+
+.trip-card { background: var(--trip-card); border: 1px solid var(--trip-line); border-radius: 0.75rem; padding: 1rem 1.25rem; min-width: 0; }
+.trip-card h2 { margin: 0 0 0.5rem; font-size: 1rem; font-weight: 600; }
+.trip-card > p { margin: 0 0 0.75rem; }
+
+.trip-rows { list-style: none; margin: 0; padding: 0; }
+.trip-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--trip-line); }
+.trip-row:first-child { border-top: 0; }
+.trip-row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; min-width: 0; flex: 1 1 8rem; overflow-wrap: anywhere; }
+.trip-row-stack { flex-direction: column; align-items: stretch; gap: 0.125rem; flex-basis: 14rem; }
+.trip-row-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem 0.75rem; margin-left: auto; text-align: right; }
+
+.trip-amount { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trip-plus { color: var(--trip-plus); }
+.trip-minus { color: var(--trip-minus); }
+.trip-muted { color: var(--trip-muted); font-size: 0.875rem; font-weight: 400; }
+.trip-empty { color: var(--trip-muted); margin: 0.25rem 0; }
+.trip-arrow { color: var(--trip-muted); }
+.trip-percent { min-width: 2.75rem; font-variant-numeric: tabular-nums; }
+.trip-tag { align-self: center; padding: 0.0625rem 0.5rem; border-radius: 999px; background: #f0fdfa; border: 1px solid #99f6e4; color: var(--trip-accent); font-size: 0.75rem; font-weight: 600; }
+.trip-row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.375rem; }
+.trip-card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.25rem; }
+.trip-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.trip-bar { display: block; height: 0.375rem; border-radius: 999px; background: var(--trip-line); overflow: hidden; }
+.trip-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--trip-accent); }
+
+.trip-link { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+.trip-link input { flex: 1; min-width: 0; padding: 0.5rem 0.75rem; border: 1px solid var(--trip-line); border-radius: 0.5rem; background: #fafafa; color: var(--trip-ink); font: inherit; font-size: 0.875rem; }
+.trip-link button { padding: 0.5rem 0.875rem; border: 1px solid var(--trip-line); border-radius: 0.5rem; background: var(--trip-card); color: var(--trip-ink); font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.trip-link button:hover { background: #f4f4f5; }
+.trip-link input:focus-visible, .trip-link button:focus-visible { outline: 2px solid var(--trip-accent); outline-offset: 2px; }
+.trip-link-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* A participant's own page (/p/{token}): account, and the forms to report an expense or a payment. */
+.trip-balance { margin: 0 0 0.75rem; font-size: 1.5rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.trip-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1rem; margin: 0; }
+.trip-facts dt { font-size: 0.8125rem; color: var(--trip-muted); }
+.trip-facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.trip-divider { margin: 1rem 0 0; font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--trip-muted); }
+.trip-flash { margin: 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; font-weight: 600; }
+.trip-errors { margin: 0 0 0.75rem; padding: 0.75rem 1rem 0.75rem 2rem; border-radius: 0.5rem; background: #fef3f2; border: 1px solid #fecdca; color: var(--trip-minus); font-size: 0.9375rem; }
+.trip-tag-wait { background: #fffaeb; border-color: #fedf89; color: #93370d; }
+.trip-tag-no { background: #fef3f2; border-color: #fecdca; color: var(--trip-minus); }
+
+.trip-disclose { flex: 1 1 100%; min-width: 0; }
+.trip-disclose > summary { display: inline-block; padding: 0.5rem 0.875rem; border: 1px solid var(--trip-line); border-radius: 0.5rem; background: var(--trip-card); font-size: 0.875rem; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
+.trip-disclose > summary::-webkit-details-marker { display: none; }
+.trip-disclose > summary:hover { background: #f4f4f5; }
+.trip-disclose[open] > summary { margin-bottom: 0.75rem; background: #f4f4f5; }
+.trip-disclose-wide > summary { background: var(--trip-accent); border-color: var(--trip-accent); color: #fff; }
+.trip-disclose-wide > summary:hover, .trip-disclose-wide[open] > summary { background: #115e59; }
+
+.trip-form { display: grid; gap: 0.75rem; }
+.trip-form > p { margin: 0; }
+.trip-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; }
+.trip-field { display: grid; gap: 0.25rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.trip-field > span, .trip-field > legend { padding: 0; font-size: 0.8125rem; font-weight: 600; color: var(--trip-muted); }
+.trip-field input[type="text"], .trip-field input[type="date"], .trip-field select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 2.75rem; padding: 0.5rem 0.75rem; border: 1px solid #d4d4d8; border-radius: 0.5rem; background: #fff; color: var(--trip-ink); font: inherit; }
+.trip-weights { gap: 0.5rem; }
+.trip-weights p { margin: 0; }
+.trip-weights label { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.trip-weights label > span { min-width: 0; overflow-wrap: anywhere; }
+.trip-field.trip-weights input[type="text"] { width: 5.5rem; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.trip-button { justify-self: start; min-height: 2.75rem; padding: 0.5rem 1.125rem; border: 1px solid var(--trip-accent); border-radius: 0.5rem; background: var(--trip-accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.trip-button:hover { background: #115e59; }
+.trip-button-quiet { min-height: 2rem; padding: 0.25rem 0.75rem; border-color: var(--trip-line); background: var(--trip-card); color: var(--trip-ink); font-size: 0.875rem; }
+.trip-button-quiet:hover { background: #f4f4f5; }
+.trip-field input:focus-visible, .trip-field select:focus-visible, .trip-button:focus-visible, .trip-disclose > summary:focus-visible { outline: 2px solid var(--trip-accent); outline-offset: 2px; }
+.trip-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.75rem 1rem; border-radius: 0.75rem; background: #fffaeb; border: 1px solid #fedf89; color: #93370d; }
+.trip-notice a { color: inherit; font-weight: 600; }
