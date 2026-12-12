@@ -2,6 +2,8 @@
 
 namespace App\Modules\Trips\Support;
 
+use App\Support\Allocation;
+
 /**
  * Who owes whom in a trip. Pure arithmetic on integer cents: no database, no floats.
  *
@@ -114,51 +116,7 @@ final class Settlement
      */
     public static function allocate(int $cents, array $weights, array $order = []): array
     {
-        $totalWeight = array_sum($weights);
-
-        if ($totalWeight <= 0) {
-            // Nobody has weight: split evenly rather than lose the money.
-            $weights = array_fill_keys(array_keys($weights), 1);
-            $totalWeight = count($weights);
-        }
-
-        if ($totalWeight === 0) {
-            return [];
-        }
-
-        // Exact amounts arrive as weights (their cents): when they already add up, they are the answer.
-        if ($totalWeight === $cents) {
-            return $weights;
-        }
-
-        // Weights can be as large as amounts of money: reduce them so cents × weight stays in 64 bits.
-        $divisor = array_reduce($weights, fn (int $carry, int $w): int => self::gcd($carry, $w), 0) ?: 1;
-        $weights = array_map(fn (int $w): int => intdiv($w, $divisor), $weights);
-        $totalWeight = intdiv($totalWeight, $divisor);
-
-        $parts = $remainders = [];
-        foreach ($weights as $id => $weight) {
-            $parts[$id] = intdiv($cents * $weight, $totalWeight);
-            $remainders[$id] = ($cents * $weight) % $totalWeight;
-        }
-
-        $ids = array_keys($weights);
-        usort($ids, fn (int $a, int $b): int => [$remainders[$b], $order[$a] ?? 0, $a] <=> [$remainders[$a], $order[$b] ?? 0, $b]);
-
-        for ($left = $cents - array_sum($parts), $i = 0; $left > 0; $left--, $i++) {
-            $parts[$ids[$i % count($ids)]]++;
-        }
-
-        return $parts;
-    }
-
-    private static function gcd(int $a, int $b): int
-    {
-        while ($b !== 0) {
-            [$a, $b] = [$b, $a % $b];
-        }
-
-        return $a;
+        return Allocation::byWeight($cents, $weights, $order);
     }
 
     /**

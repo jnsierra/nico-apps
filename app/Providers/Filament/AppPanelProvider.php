@@ -27,7 +27,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 class AppPanelProvider extends PanelProvider
 {
     /** Bump when public/trips.css changes. */
-    public const TRIPS_CSS_VERSION = 5;
+    public const TRIPS_CSS_VERSION = 6;
 
     public function panel(Panel $panel): Panel
     {
@@ -47,6 +47,9 @@ class AppPanelProvider extends PanelProvider
                 fn () => new HtmlString('<link rel="stylesheet" href="'.e(asset('trips.css')).'?v='.self::TRIPS_CSS_VERSION.'">'),
             )
             ->discoverResources(in: app_path('Modules/Trips/Filament/Resources'), for: 'App\Modules\Trips\Filament\Resources')
+            ->discoverResources(in: app_path('Modules/Dining/Filament/Resources'), for: 'App\Modules\Dining\Filament\Resources')
+            ->discoverResources(in: app_path('Modules/Budget/Filament/Resources'), for: 'App\Modules\Budget\Filament\Resources')
+            ->discoverPages(in: app_path('Modules/Budget/Filament/Pages'), for: 'App\Modules\Budget\Filament\Pages')
             ->pages([
                 Dashboard::class,
             ])

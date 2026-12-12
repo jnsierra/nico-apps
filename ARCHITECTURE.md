@@ -4,7 +4,7 @@
 
 Nico Apps es un solo sitio Laravel que aloja varias apps personales. Todo vive detrás de un inicio de sesión
 con un único usuario; cada app es un **módulo** que aporta sus tablas, sus pantallas del panel y, si lo
-necesita, alguna página pública. Hoy hay un módulo: **Viajes**.
+necesita, alguna página pública. Hoy hay tres módulos: **Viajes**, **Restaurante** y **Presupuesto**.
 
 | Pieza | Versión / elección | Por qué |
 |---|---|---|
@@ -43,7 +43,26 @@ app/
       Pages/EditTrip.php                 /viajes/{id}/datos: gastos, pagos, participantes y datos del viaje
       Pages/{ListTrips,CreateTrip}.php
       RelationManagers/{Expenses,Payments,Participants,Proposals}RelationManager.php
+  Modules/Dining/                        módulo de restaurante (namespace App\Modules\Dining)
+    Models/{Bill,Diner,Cover}.php        la cuenta, quién está en la mesa y "X cubre un % de la cuenta de Y"
+    Support/BillSplit.php                el cálculo: cuánto paga cada comensal (puro, sin BD)
+    Support/BillSummary.php              lo que muestra la pantalla del reparto, ya formateado
+    Filament/Resources/Bills/            /cuentas: lista, formulario con los comensales y las dos pestañas
+      Pages/BillSplitPage.php            /cuentas/{id}: el reparto, quién cubre a quién, "ya pagó"
+      Pages/{ListBills,CreateBill,EditBill}.php
+  Modules/Budget/                        módulo de presupuesto (namespace App\Modules\Budget)
+    Models/{Person,Category,Item,Expense}.php  personas con ingreso, categorías, ítems del presupuesto, gastos
+    Enums/ItemKind.php                   fijo | variable | provisión
+    Support/MonthReport.php              el cálculo: un mes contra el presupuesto (puro, sin BD)
+    Support/MonthSummary.php             lee la BD y deja el mes listo para mostrar
+    Support/Period.php                   el mes como etiqueta "2026-06": validar, mover, nombrar, proponer
+    Support/PasteImport.php              lee filas pegadas desde Excel (puro); Importer.php las guarda
+    Filament/Pages/MonthPage.php         /presupuesto: resumen del mes
+    Filament/Resources/{Expenses,Items,Categories,People}/  una tabla con formulario en ventana cada una
+    Filament/Support/OwnerField.php      el campo y el filtro "De quién es" (una persona o todos)
+    Filament/Support/ImportAction.php    el botón «Importar» de gastos y de presupuesto
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
+  Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
   Providers/Filament/AppPanelProvider.php  el panel, en la raíz del sitio; registra los módulos
   Filament/Support/InitialAvatarProvider.php  avatar sin servicios externos
   Console/Commands/CreateAdmin.php       app:create-admin
@@ -54,20 +73,29 @@ database/
   migrations/2026_12_11_000002_*         trip_planned_transfers (ajustes manuales de la liquidación)
   migrations/2026_12_12_000001_*         split_mode en gastos, reparto con montos, is_fund en participantes
   migrations/2026_12_12_000002_*         access_token en participantes y trip_proposals
+  migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
+  migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   seeders/PaipaSeeder.php                viaje de ejemplo, solo local (make seed) y base de las pruebas
+  seeders/BudgetSeeder.php               presupuesto de un hogar inventado: ídem
 resources/views/trips/
   settlement.blade.php                   liquidación dentro del panel
   share.blade.php                        página pública de solo lectura
   statement.blade.php                    página de un participante: su cuenta y sus formularios
   _expenses.blade.php                    lista de gastos (la comparten las dos páginas públicas)
   _summary.blade.php                     totales, transferencias, saldos y categorías (lo comparten ambas)
-public/trips.css                         estilos de esas tres vistas
+resources/views/dining/split.blade.php   reparto de una cuenta dentro del panel
+resources/views/budget/month.blade.php   resumen del mes dentro del panel
+public/trips.css                         estilos de las vistas propias de todos los módulos (clases trip-*)
 public/{css,js,fonts}/filament/          assets del panel, generados por filament:assets (van en git)
 lang/es/{validation,auth}.php            mensajes en español (Laravel solo trae inglés)
 routes/web.php                           solo las rutas públicas de los módulos
 compose.yaml, Makefile                   entorno local
 tests/Unit/{Money,Settlement,Split}Test.php    aritmética; los números del Excel de Paipa como referencia
 tests/Feature/TripsTest.php              acceso, liquidación desde la BD, formularios del panel, enlace público
+tests/Unit/BillSplitTest.php             reparto de una cuenta: cupos, coberturas, redondeo, suma exacta
+tests/Feature/DiningTest.php             acceso, crear la cuenta con comensales, cubrir, marcar pagado
+tests/Unit/{MonthReport,PasteImport}Test.php   el mes contra el presupuesto; filas pegadas desde Excel
+tests/Feature/BudgetTest.php             acceso, resumen del mes, gastos, presupuesto, importar
 ```
 
 ## Módulos
@@ -79,6 +107,10 @@ Una app nueva es una carpeta nueva en `app/Modules/`, con el mismo esqueleto que
   `discoverResources()` por módulo.
 - **Páginas públicas**, si las hay, en `routes/web.php`. Todo lo demás exige sesión.
 - **Código compartido** en `app/Support/`. Un módulo no importa clases de otro.
+- **Menú**: una app de una sola pantalla va directo (Viajes, Restaurante); una con varias, en su grupo
+  (Presupuesto).
+- **Lo calculado no se guarda.** Cada módulo tiene una clase pura que hace las cuentas en centavos enteros
+  (`Settlement`, `BillSplit`, `MonthReport`) y otra que lee la BD y deja el resultado listo para la vista.
 
 Todos los módulos comparten el usuario, la base de datos y el despliegue. Es deliberado: en un hosting
 compartido, varias instalaciones de Laravel serían varios `vendor/`, varias bases y varios despliegues para
@@ -97,6 +129,13 @@ el mismo usuario.
 | `/v/{token}` | Resumen del viaje, solo lectura | Quien tenga el enlace |
 | `/p/{token}` | Cuenta de un participante y resumen del viaje | Quien tenga el enlace de esa persona |
 | `POST /p/{token}/gastos`, `/pagos`, `/retirar/{id}` | Enviar un gasto o un aviso de pago por aprobar, o retirarlo | Ídem (sin CSRF, 10/min por enlace) |
+| `/cuentas`, `/cuentas/nueva` | Cuentas de restaurante; crear una con sus comensales | Sesión |
+| `/cuentas/{id}` | **Reparto** de la cuenta | Sesión |
+| `/cuentas/{id}/datos` | Valor, propina y comensales | Sesión |
+| `/presupuesto?mes=2026-06` | **Resumen del mes** (sin `mes`: el mes en curso) | Sesión |
+| `/presupuesto/gastos` | Gastos, filtrados por mes | Sesión |
+| `/presupuesto/items` | El presupuesto mensual, línea por línea | Sesión |
+| `/presupuesto/categorias`, `/presupuesto/personas` | Categorías; personas e ingresos | Sesión |
 | `/up` | Estado de la app (Laravel) | Público |
 
 ## Viajes
@@ -339,6 +378,169 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
 - No hay correo ni avisos: el dueño ve el número pendiente en el menú ("Viajes"), en la pestaña y en un
   aviso sobre la liquidación.
 
+## Restaurante
+
+Reparte la cuenta de un restaurante: quién está en la mesa, quién paga y cuánto pone cada uno.
+
+### Modelo de datos
+
+```mermaid
+erDiagram
+  dining_bills {
+    string name "restaurante u ocasión"
+    date eaten_on
+    decimal amount "la cuenta"
+    decimal tip "propina; se suma y se reparte igual"
+    text notes "nullable"
+  }
+  dining_diners {
+    bigint bill_id FK
+    string name
+    bool pays "si no paga, no tiene parte de la cuenta"
+    decimal seats "cupos: 1, 2, 0.5…"
+    bool has_paid "ya entregó la plata; no cambia el reparto"
+    int sort_order
+  }
+  dining_covers {
+    bigint bill_id FK
+    bigint payer_id FK "quién cubre"
+    bigint diner_id FK "a quién"
+    decimal percent "de la cuenta de ese comensal"
+  }
+  dining_bills ||--o{ dining_diners : ""
+  dining_bills ||--o{ dining_covers : ""
+  dining_diners ||--o{ dining_covers : "payer_id, diner_id"
+```
+
+### Cálculo del reparto
+
+`BillSplit::compute()` recibe el total (cuenta + propina), los comensales y las coberturas, y devuelve lo que
+pone cada uno. No toca la base de datos y nada de lo que calcula se guarda.
+
+1. **Cupos.** El total se divide entre los cupos de **los que pagan** (`Allocation::byWeight`). Quien no
+   paga no tiene parte: lo que consumió queda repartido entre los cupos de los demás, y sus cupos no
+   cuentan. Pagar por alguien completo es tener 2 cupos.
+2. **Coberturas.** "X paga el P % de la cuenta de Y" mueve ese porcentaje de la parte de Y a X, encima del
+   cupo de X. Se leen siempre contra la parte por cupos de Y, no encadenadas: si A cubre a B y B cubre a C,
+   B sigue pagando lo de C. Entre varios pueden cubrir a uno hasta el 100 % (queda en $ 0).
+3. **Lo que no aplica se ignora**, no se borra: una cobertura donde alguno de los dos ya no paga aparece
+   como «Sin efecto» y vuelve a contar si se le vuelve a marcar «Paga».
+4. **Redondeo.** Una cuenta en pesos enteros se reparte en pesos enteros (nadie paga centavos en la mesa);
+   el peso que no se puede dividir va al mayor residuo. La suma de lo que pone cada uno es siempre el total.
+
+Ejemplo (`DiningTest`): $ 330.000 entre Ana, Beto y Caro (1 cupo cada uno) y Dani invitado → $ 110.000 cada
+uno; si Ana cubre el 50 % de Beto: Ana $ 165.000, Beto $ 55.000, Caro $ 110.000.
+
+### Pantallas
+
+- **Crear / Datos de la cuenta**: valor, propina (el botón de la casilla pone el 10 %) y los comensales en
+  una lista: nombre, «Paga» y cupos (solo si paga). Al guardar abre el reparto.
+- **Reparto** (`BillSplitPage`): total, valor de un cupo y lo que falta por recoger; por comensal, lo que
+  pone y de dónde sale (su cupo, lo que cubre, lo que le cubren), con «Ya pagó»; la lista de coberturas con
+  «Cubrir la cuenta de otro»; y un texto listo para copiar al chat del grupo.
+- No hay página pública ni enlace: el reparto se comparte copiando el texto.
+
+## Presupuesto
+
+Reemplaza el Excel del presupuesto mensual del hogar: qué se espera gastar en un mes, qué se gastó de verdad
+y cómo queda cada persona.
+
+### Modelo de datos
+
+```mermaid
+erDiagram
+  budget_people {
+    string name "único"
+    decimal monthly_income
+    int sort_order
+  }
+  budget_categories {
+    string name "único; las palabras del usuario (Hogar, Mia…)"
+    int sort_order
+  }
+  budget_items {
+    string description
+    decimal units "veces al mes"
+    decimal unit_amount
+    decimal amount "units x unit_amount; lo calcula el modelo"
+    string kind "fixed | variable | provision (ItemKind)"
+    bigint person_id FK "nullable; null = de todos (Ambos)"
+    bigint category_id FK
+    bool is_active "apagado, no cuenta en el presupuesto"
+    int sort_order
+  }
+  budget_expenses {
+    date spent_on
+    char period "2026-06: el mes al que se carga"
+    string description
+    bigint category_id FK
+    decimal amount
+    string kind "ItemKind"
+    bigint person_id FK "nullable; null = de todos"
+    bigint budget_item_id FK "nullable; el ítem que paga"
+    text notes "nullable"
+  }
+  budget_people ||--o{ budget_items : ""
+  budget_people ||--o{ budget_expenses : ""
+  budget_categories ||--o{ budget_items : ""
+  budget_categories ||--o{ budget_expenses : ""
+  budget_items ||--o{ budget_expenses : "budget_item_id"
+```
+
+- **Un solo presupuesto.** Los ítems valen para todos los meses, como la hoja «Presupuesto» del Excel. Cambiar
+  un ítem cambia también la comparación de los meses pasados; para sacar uno sin perder su historia se apaga
+  (`is_active`).
+- **El mes es una etiqueta.** `period` se elige en cada gasto y no sale de la fecha: en el Excel la hoja de
+  junio empieza el 25 de mayo, con la quincena. Un gasto nuevo propone el mes más reciente en uso, o el del
+  calendario si es posterior (`Period::default()`): el primer gasto del "mes siguiente" se cambia a mano y
+  los demás lo siguen.
+- **Dueño.** Una persona, o nadie en particular (`person_id` nulo), que se muestra como «Ambos» con dos
+  personas y «Todos» con otra cantidad. En los formularios es la opción 0 (`OwnerField`); los modelos la
+  guardan como nulo. Lo compartido se divide entre las personas **por partes iguales**.
+- **Categorías y personas son filas**, no enums: son palabras del usuario. El tipo de gasto sí es un enum.
+- **Borrado.** Una categoría o persona en uso no se puede borrar (`RESTRICT`; el panel no ofrece el botón).
+  Borrar un ítem conserva sus gastos, ya sin ítem (`nullOnDelete`).
+
+### Cálculo del mes
+
+`MonthReport::compute()` recibe personas, categorías, los ítems activos y los gastos de un mes, y devuelve
+totales, el cruce por categoría, por tipo y por dueño, el estado de cada ítem y el balance de cada persona.
+
+- Todo son sumas sobre las mismas dos listas, así que los tres cruces suman siempre el mismo presupuesto y
+  el mismo gasto (hay prueba). El Excel no lo garantizaba: sus fórmulas dejaban categorías y provisiones por
+  fuera de algunos totales.
+- **Pagado / pendiente.** Un ítem queda pagado en un mes cuando un gasto de ese mes apunta a él (la regla
+  del Excel, pero por enlace y no por nombre). Un ítem de varias unidades muestra cuántas van («1 de 2»).
+- **Balance por persona.** Ingreso − lo propio − su parte de lo compartido, dos veces: con el presupuesto
+  («le queda según el presupuesto») y con lo gastado («según lo gastado»).
+- Lo gastado sin ítem se informa aparte; no es un error.
+
+### Pantallas
+
+- **Resumen del mes** (`MonthPage`, `/presupuesto`): totales; barra de gastado contra presupuesto por
+  categoría (en rojo si se pasa); los ítems con los pendientes primero y «Registrar», que abre el gasto ya
+  lleno con ese ítem; balance por persona; por dueño y por tipo. Flechas al mes anterior y al siguiente.
+- **Gastos**: tabla filtrada por mes (abre en el mes en curso) con su total. En el formulario, elegir el
+  ítem del presupuesto llena categoría, tipo y dueño.
+- **Presupuesto mensual**: los ítems, con unidades × valor, total, y un interruptor «Activo». Se ordenan
+  arrastrando.
+- **Categorías** y **Personas e ingresos**: tablas cortas.
+
+### Importar desde Excel
+
+No se sube el archivo: se **copian las filas en Excel y se pegan** en «Importar» (gastos o presupuesto). Así no
+hace falta ninguna librería ni guardar archivos en el servidor.
+
+- Columnas, en el orden de las hojas del Excel. Presupuesto: Descripción, Unidades, Valor unidad, Total, Tipo,
+  Dueño, Categoría. Gastos: Fecha, Descripción, Categoría, Monto, Tipo, Dueño, Ítem del presupuesto; todos
+  los gastos pegados van al mes que se elija en el formulario.
+- `PasteImport` (puro) lee: salta el encabezado, la fila de total y una primera columna vacía; montos con
+  `Money::parseLocal()`; fechas con el día primero (`25/05/2026`). Una fecha sin año (`25/05`, como las
+  muestra el Excel) toma el año que la deja más cerca del mes elegido. `Importer` guarda en una transacción y crea
+  las categorías y personas que no existan; el ítem de un gasto se busca por su descripción.
+- **Todo o nada**: si una fila no se entiende, no se importa ninguna y el formulario dice cuáles y por qué.
+- Pegar dos veces duplica: no hay forma segura de reconocer un gasto repetido.
+
 ## Acceso
 
 Un solo usuario en `users`, sin registro, roles ni recuperación de contraseña: se crea o se le cambia la
@@ -375,7 +577,7 @@ dibujado en línea en vez del `ui-avatars.com` que Filament usa por defecto.
   `proc_open`, `exec` y `symlink` (por eso los assets de Filament van en git y nada puede depender de
   scripts de Composer); cola `sync` o cron.
 - Base MariaDB `u807371466_nicoapps`. Arranca vacía: las migraciones crean las tablas y el usuario se crea
-  con `./deploy.sh admin`. `PaipaSeeder` no corre en producción.
+  con `./deploy.sh admin`. Los seeders no corren en producción.
 
 ## Decisiones
 
@@ -396,5 +598,14 @@ dibujado en línea en vez del `ui-avatars.com` que Filament usa por defecto.
   app completa con líneas automáticas en vez de rechazar el ajuste.
 - **Participantes sin cuenta + enlace de solo lectura.** Que cada uno registre sus gastos pediría registro,
   invitaciones y permisos; hoy uno solo lleva las cuentas y los demás solo necesitan ver cuánto deben.
+- **Restaurante: quien no paga no tiene parte.** La cuenta se divide entre los cupos de los que pagan, y
+  cubrir a alguien en particular es una cobertura o un cupo más. La alternativa (cada comensal con su parte
+  y alguien obligado a cubrirla) pedía más datos para llegar al mismo número en el caso común.
+- **Presupuesto: un solo presupuesto y el mes como etiqueta**, igual que el Excel que reemplaza. Un
+  presupuesto por mes y un día de corte configurable quedaron por fuera hasta que hagan falta.
+- **Importar pegando**, no subiendo el `.xlsx`: sin librerías, sin archivos en el servidor, y sirve para
+  cualquier hoja que tenga esas columnas.
+- **Un reparto, un solo algoritmo.** `Allocation::byWeight()` vive en `app/Support/` y lo usan los tres
+  módulos; `Settlement::allocate()` solo delega.
 - **MariaDB en local**, no MySQL, para igualar al hosting. **Zona horaria `America/Bogota`** (Colombia no
   tiene horario de verano): fechas guardadas en hora local.

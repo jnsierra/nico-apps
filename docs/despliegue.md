@@ -13,6 +13,9 @@ git push            # solo lo que está en origin/main llega al servidor
 ./deploy.sh         # publica (pide confirmación)
 ```
 
+Sin terminal interactiva (un agente al que ya se le pidió publicar): `DEPLOY_YES=1 ./deploy.sh`. No sirve
+responder con una tubería (`echo s | ./deploy.sh`): el `ssh` que muestra el plan se come la entrada.
+
 `./deploy.sh` hace en el servidor: modo mantenimiento → `git pull --ff-only` → `composer install --no-dev
 --no-scripts` + `artisan package:discover` → `migrate --force` → `artisan optimize` → fin del mantenimiento.
 
@@ -31,7 +34,7 @@ Reglas (las mismas de quantico):
 - **Nunca editar archivos a mano en el servidor**: `git pull --ff-only` se detiene si encuentra cambios.
 - **No reescribir la historia de `main` después del push** (rebase, amend, force push).
 - Los assets de Filament (`public/css|js|fonts/filament`) van en git; el servidor no los puede generar.
-- `PaipaSeeder` no se corre en producción: los datos reales se escriben en el panel.
+- Los seeders (`PaipaSeeder`, `BudgetSeeder`) no se corren en producción: los datos reales se escriben en el panel.
 
 ## Piezas y dónde están
 

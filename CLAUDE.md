@@ -1,7 +1,9 @@
 # Nico Apps
 
 Apps personales para el día a día, todas dentro de **una sola instalación de Laravel 13**: un login, una
-base de datos, un despliegue. La primera es **Viajes** (gastos compartidos y liquidación, al estilo Splitwise).
+base de datos, un despliegue. Hoy son tres: **Viajes** (gastos compartidos y liquidación, al estilo
+Splitwise), **Restaurante** (repartir una cuenta entre comensales) y **Presupuesto** (presupuesto mensual del
+hogar y gastos reales).
 Detalle técnico (estructura, datos, cálculo, despliegue, decisiones): [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Se monta igual que el proyecto hermano `../quantico` (Laravel + Filament + Sail en local, Hostinger compartido
@@ -17,10 +19,16 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   cuenta; desde ahí envía gastos y avisos de pago que entran a las cuentas solo cuando el dueño los aprueba.
 - **Publicado (2026-12-12)** en https://apps.quanticoautodetailing.net (misma cuenta de Hostinger de
   quantico). Se publica con `git push` + `./deploy.sh`; ver [docs/despliegue.md](docs/despliegue.md).
+- **Restaurante y Presupuesto (hechos y publicados, 2026-12-12):**
+  - *Restaurante* (`/cuentas`): una cuenta, sus comensales marcados "paga / no paga", cupos para quien paga
+    y "X cubre un % de la cuenta de Y".
+  - *Presupuesto* (`/presupuesto`): personas con ingreso, categorías, ítems del presupuesto mensual, gastos
+    por mes y el resumen del mes (presupuesto contra gastado, pagado/pendiente, balance por persona). Reemplaza
+    el Excel `Presupuesto_Mensual.xlsx`; los datos se pegan desde Excel con «Importar».
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
-  2. Importar un Excel existente.
+  2. Importar a Viajes un Excel existente.
 - Trabajar una fase a la vez y esperar aprobación antes de empezar la siguiente.
 
 ## Entorno: todo en Docker
@@ -35,7 +43,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Puertos locales: app **http://localhost:8090**, MariaDB `3307`, Mailpit http://localhost:8026. Son distintos a
   los de quantico (80, 3306, 8025) y a otros proyectos del Mac (el 8080 está ocupado): no cambiarlos a los
   valores por defecto.
-- Usuario del panel: `make artisan c="app:create-admin"`. Viaje de ejemplo (Paipa 2026): `make seed`.
+- Usuario del panel: `make artisan c="app:create-admin"`. Datos de ejemplo (viaje Paipa 2026 y un
+  presupuesto inventado): `make seed`.
 - Las pruebas usan la BD `testing`, separada de la de desarrollo (`nico_apps`).
 
 ## Convenciones
@@ -44,17 +53,27 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - **Cada app es un módulo** en `app/Modules/<Nombre>/` (namespace `App\Modules\<Nombre>`) con sus
   `Models/`, `Enums/`, `Support/`, `Http/` y `Filament/Resources/`. Sus tablas llevan prefijo (`trip_…`),
   sus vistas van en `resources/views/<módulo>/` y sus migraciones en `database/migrations/`.
-  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money`).
-- Una app nueva se registra en `AppPanelProvider` con su propio `discoverResources(...)`. Cuando haya más
-  de una, agrupar el menú con `navigationGroup`.
+  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money` y `Allocation`). Un módulo no importa
+  clases de otro.
+- Módulos y prefijos: `Trips` (`trip_…`, `/viajes`), `Dining` (`dining_…`, `/cuentas`), `Budget`
+  (`budget_…`, `/presupuesto`).
+- Una app nueva se registra en `AppPanelProvider` con su propio `discoverResources(...)` (y `discoverPages`
+  si tiene páginas sueltas). Una app de una sola pantalla va directo en el menú; una con varias, en su
+  `navigationGroup` (hoy: «Presupuesto»).
 - **Dinero:** columnas `DECIMAL`, cálculos en **centavos enteros** con `App\Support\Money`. Nunca `float`
   ni `round()` sobre montos. Para mostrar, `Money::format()` (`$ 1.087.556,25`).
 - La liquidación no se guarda: se calcula al vuelo con `Settlement` (clase pura, sin BD). Si cambia la regla,
   las pruebas de `SettlementTest` con los números del Excel de Paipa deben seguir pasando. Lo único guardado
   son las líneas ajustadas a mano (`trip_planned_transfers`): acuerdos que no mueven saldos; la plata
   entregada siempre es un pago (`trip_payments`).
-- Repartir una suma entre personas siempre pasa por el mismo par: `Split` (aritmética pura) y `SplitEditor`
-  (las casillas del formulario). No escribir otro reparto a mano en una pantalla nueva.
+- Dividir una suma por pesos siempre es `App\Support\Allocation::byWeight()` (resto mayor, suma exacta):
+  no escribir otro reparto. Dentro de Viajes, repartir a mano pasa por `Split` (aritmética pura) y
+  `SplitEditor` (las casillas del formulario).
+- Lo calculado no se guarda en ningún módulo: el reparto de una cuenta es `BillSplit` y el resumen de un mes
+  es `MonthReport`, clases puras con pruebas, igual que `Settlement`.
+- Presupuesto: el mes de un gasto es su `period` (`2026-06`), no el mes de su fecha (el mes del hogar
+  arranca con la quincena). El dueño «Ambos» es `person_id` nulo. Hay un solo presupuesto para todos los
+  meses.
 - El fondo común es un participante con `is_fund` y peso 0. Donde se cuenten o listen personas, usar
   `Trip::people()`, no `participants()`.
 - Los estados y categorías son `string` en la BD con un enum de PHP (no `ENUM` de MariaDB): agregar un
@@ -62,7 +81,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Usar siempre `asset()`, `url()` o `route()`, nunca rutas absolutas.
 - Zona horaria de la app: `America/Bogota` (las fechas se guardan en hora local).
 - Sin Vite, Tailwind ni paso de compilación (no hay `package.json` a propósito). Lo que Filament no trae va
-  en Blade + CSS plano: `public/trips.css` (subir `AppPanelProvider::TRIPS_CSS_VERSION` si cambia).
+  en Blade + CSS plano: `public/trips.css` (subir `AppPanelProvider::TRIPS_CSS_VERSION` si cambia). Es la
+  hoja de las vistas propias de **todos** los módulos; las clases se llaman `trip-*` por historia.
 - Panel (`/`, Filament 5): un solo usuario, sin registro, roles ni recuperación de contraseña. Nada de temas
   propios ni plugins que pidan `npm`. No debe pedir nada a servicios externos (por eso el avatar es
   `InitialAvatarProvider`).
@@ -78,8 +98,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   formulario.
 - Los participantes de un viaje son nombres, no usuarios: nunca inician sesión (su enlace personal es su
   única llave).
-- `PaipaSeeder` es dato de ejemplo local y base de las pruebas. Los datos reales no van en seeders ni
-  migraciones.
+- `PaipaSeeder` y `BudgetSeeder` (un hogar inventado) son datos de ejemplo locales y base de las pruebas.
+  Los datos reales no van en seeders, migraciones ni pruebas: el presupuesto real se pega en el panel.
 - Hosting compartido: sin colas con worker, websockets ni Node en el servidor. Cola `sync` o cron.
 
 ## Git, secretos y despliegue
@@ -91,6 +111,6 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - No hacer commit ni push sin que el usuario lo pida.
 - Nunca commitear `.env`, `.env.*` (salvo `.env.example`) ni contraseñas.
 - **Nunca publicar sin que el usuario lo pida**, y explicar antes qué se publica (`./deploy.sh plan` lo
-  muestra). El método es el de quantico (git + SSH; ver `docs/despliegue.md`) y hereda sus límites: el PHP del hosting
+  muestra). Si lo pidió y no hay terminal interactiva, `DEPLOY_YES=1 ./deploy.sh` responde la confirmación. El método es el de quantico (git + SSH; ver `docs/despliegue.md`) y hereda sus límites: el PHP del hosting
   desactiva `proc_open`/`exec`, así que nada puede lanzar procesos en el servidor (scripts de Composer,
   `artisan db`, Laravel Prompts sin `-d disable_functions=`).

@@ -7,6 +7,7 @@
 #
 #   ./deploy.sh plan          muestra qué commits y archivos llegarían al servidor (no cambia nada)
 #   ./deploy.sh               publica origin/main en el servidor (pide confirmación)
+#   DEPLOY_YES=1 ./deploy.sh  lo mismo sin preguntar (sin terminal interactiva)
 #   ./deploy.sh migrate       muestra migrate:status y aplica las pendientes (pide confirmación)
 #   ./deploy.sh admin         crea el administrador del panel o le cambia la contraseña (interactivo)
 #   ./deploy.sh artisan "..."  ejecuta un comando de artisan en el servidor
@@ -28,7 +29,12 @@ PHP="/opt/alt/php84/usr/bin/php"
 COMPOSER="$PHP /usr/local/bin/composer"
 SRC="$(cd "$(dirname "$0")" && pwd)"
 
-confirm() { read -r -p "$1 [s/N] " a; [ "$a" = "s" ] || [ "$a" = "S" ] || { echo "Cancelado."; exit 1; }; }
+# DEPLOY_YES=1 responde "s" a las confirmaciones: para publicar sin terminal interactiva (un agente al que
+# el usuario ya le pidió publicar). No se puede responder por una tubería: el ssh del plan se come la entrada.
+confirm() {
+  if [ "${DEPLOY_YES:-}" = "1" ]; then echo "$1 [s/N] s (DEPLOY_YES=1)"; return 0; fi
+  read -r -p "$1 [s/N] " a; [ "$a" = "s" ] || [ "$a" = "S" ] || { echo "Cancelado."; exit 1; }
+}
 # Ejecuta un script de bash en ~/nico-apps-app del servidor. $1 = opciones extra de ssh (p. ej. -t).
 remote() { ssh $1 "$SSH_HOST" "cd ~/$APP_DIR && set -euo pipefail && $2"; }
 
@@ -112,5 +118,5 @@ case "${1:-}" in
   ssh)
     ssh -t "$SSH_HOST" "cd ~/$APP_DIR && exec \$SHELL -l" ;;
   *)
-    sed -n '2,18p' "$0"; exit 1 ;;
+    sed -n '2,19p' "$0"; exit 1 ;;
 esac

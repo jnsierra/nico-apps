@@ -1,12 +1,12 @@
 # nico-apps
 
-Apps personales en una sola instalación de Laravel. La primera: **Viajes** (gastos compartidos y quién le
-debe a quién).
+Apps personales en una sola instalación de Laravel: **Viajes** (gastos compartidos y quién le debe a quién),
+**Restaurante** (repartir una cuenta) y **Presupuesto** (presupuesto mensual y gastos reales).
 
 ```bash
 make up                              # levanta todo en Docker → http://localhost:8090
 make artisan c="app:create-admin"    # crea tu usuario
-make seed                            # opcional: viaje de ejemplo (Paipa 2026)
+make seed                            # opcional: datos de ejemplo (viaje Paipa 2026, presupuesto inventado)
 make test
 ```
 
