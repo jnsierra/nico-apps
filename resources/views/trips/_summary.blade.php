@@ -4,6 +4,8 @@
     viewer can register payments, null on the read-only page.
 --}}
 @php($page ??= null)
+{{-- $highlight: id of the participant looking at their own page, to mark their row. --}}
+@php($highlight ??= null)
 
 <dl class="trip-totals">
     @foreach ($summary->totals as $total)
@@ -70,9 +72,14 @@
     @if ($summary->balances)
         <ul class="trip-rows">
             @foreach ($summary->balances as $row)
-                <li class="trip-row">
+                <li @class(['trip-row', 'trip-row-me' => $highlight === $row['id']])>
                     <div class="trip-row-main trip-row-stack">
-                        <strong>{{ $row['name'] }}</strong>
+                        <span>
+                            <strong>{{ $row['name'] }}</strong>
+                            @if ($highlight === $row['id'])
+                                <span class="trip-tag">Tú</span>
+                            @endif
+                        </span>
                         <span class="trip-muted">
                             {{ $row['weight'] }} {{ $row['weight'] === '1' ? 'persona' : 'personas' }}
                             · pagó {{ $row['paid'] }} · le corresponde {{ $row['share'] }}

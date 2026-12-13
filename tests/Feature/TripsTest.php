@@ -763,7 +763,9 @@ class TripsTest extends TestCase
         $this->get($page)
             ->assertOk()
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
-            ->assertSeeInOrder(self::money(['Cuenta de Carol', 'Debes $ 640.968,75', 'Te corresponde', '$ 640.968,75']))
+            ->assertSeeInOrder(self::money(['Esta es la cuenta de', 'Carol', 'Carol, así va tu cuenta', 'Debes $ 640.968,75', 'Te corresponde', '$ 640.968,75']))
+            // Their own row in the trip's summary is marked, and only theirs.
+            ->assertSeeInOrder(['Saldo de cada uno', 'Eliana', 'Carol', 'Tú'])
             ->assertSeeInOrder(self::money(['Le pagas a', 'Diana', '$ 41.337,50', 'Ya pagué', 'Le pagas a', 'Nelson', '$ 599.631,25']))
             ->assertSee('value="599.631,25"', false)
             ->assertSee('Registrar un gasto')

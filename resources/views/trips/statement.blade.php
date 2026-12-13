@@ -20,20 +20,23 @@
     <main class="trip-summary">
         <header class="trip-header">
             <h1>{{ $trip->name }}</h1>
-            <p class="trip-muted">
-                @if ($dates = \App\Modules\Trips\Filament\Resources\Trips\TripResource::dates($trip))
-                    {{ $dates }} ·
-                @endif
-                Cuenta de {{ $me->name }}
-            </p>
+            @if ($dates = \App\Modules\Trips\Filament\Resources\Trips\TripResource::dates($trip))
+                <p class="trip-muted">{{ $dates }}</p>
+            @endif
         </header>
+
+        {{-- Whose page this is, before anything else: the link is personal and it must be obvious. --}}
+        <p class="trip-whose">
+            <span>Esta es la cuenta de</span>
+            <strong>{{ $me->name }}</strong>
+        </p>
 
         @if (session('status'))
             <p class="trip-flash" role="status">{{ session('status') }}</p>
         @endif
 
         <section class="trip-card trip-account">
-            <h2>Tu cuenta</h2>
+            <h2>{{ $me->name }}, así va tu cuenta</h2>
             @if ($statement->account['cents'] < 0)
                 <p class="trip-balance trip-minus">Debes {{ $statement->account['amount'] }}</p>
             @elseif ($statement->account['cents'] > 0)
@@ -232,7 +235,7 @@
 
         <h2 class="trip-divider">Resumen del viaje</h2>
 
-        @include('trips._summary', ['summary' => $statement->summary])
+        @include('trips._summary', ['summary' => $statement->summary, 'highlight' => $me->id])
         @include('trips._expenses', ['summary' => $statement->summary])
 
         <footer class="trip-muted trip-footer">Actualizado {{ now()->translatedFormat('j M Y, g:i a') }}</footer>

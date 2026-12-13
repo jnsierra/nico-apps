@@ -127,3 +127,9 @@
 .trip-row-side.trip-row-stack .trip-row-actions { margin-top: 0.25rem; }
 /* "Repartido $ X de $ Y" is longer than a tile on a phone: let it wrap between amounts. */
 .trip-totals-3 .trip-total dd { white-space: normal; text-wrap: balance; }
+
+/* A participant's own page: whose account it is, loud and first. */
+.trip-whose { display: grid; gap: 0.125rem; margin: 0; padding: 1rem 1.25rem; border-radius: 0.75rem; background: var(--trip-accent); color: #fff; }
+.trip-whose span { font-size: 0.875rem; font-weight: 600; opacity: 0.9; }
+.trip-whose strong { font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.trip-row-me { margin: 0 -0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; border-radius: 0.5rem; background: #f0fdfa; }
