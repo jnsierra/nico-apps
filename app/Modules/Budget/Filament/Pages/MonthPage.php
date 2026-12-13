@@ -114,7 +114,7 @@ class MonthPage extends Page
             })
             ->schema(ExpenseResource::fields())
             ->action(function (array $data): void {
-                Expense::create($data);
+                Expense::record($data);
                 Notification::make()->title('Gasto guardado')->success()->send();
             });
     }

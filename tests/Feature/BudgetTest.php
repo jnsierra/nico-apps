@@ -4,15 +4,22 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Modules\Budget\Enums\ItemKind;
+use App\Modules\Budget\Enums\ProposalStatus;
 use App\Modules\Budget\Filament\Pages\MonthPage;
 use App\Modules\Budget\Filament\Resources\Categories\Pages\ManageCategories;
 use App\Modules\Budget\Filament\Resources\Expenses\Pages\ManageExpenses;
 use App\Modules\Budget\Filament\Resources\Items\Pages\ManageItems;
+use App\Modules\Budget\Filament\Resources\Members\Pages\ManageMembers;
 use App\Modules\Budget\Filament\Resources\People\Pages\ManagePeople;
+use App\Modules\Budget\Filament\Resources\Proposals\Pages\ManageProposals;
+use App\Modules\Budget\Filament\Resources\Proposals\ProposalResource;
 use App\Modules\Budget\Models\Category;
 use App\Modules\Budget\Models\Expense;
+use App\Modules\Budget\Models\Income;
 use App\Modules\Budget\Models\Item;
+use App\Modules\Budget\Models\Member;
 use App\Modules\Budget\Models\Person;
+use App\Modules\Budget\Models\Proposal;
 use App\Modules\Budget\Support\MonthSummary;
 use App\Modules\Budget\Support\Period;
 use Database\Seeders\BudgetSeeder;
@@ -265,8 +272,8 @@ class BudgetTest extends TestCase
         $this->assertSame('1350000.00', $this->item('Colegio')->amount);
 
         Livewire::test(ManagePeople::class)
-            ->callAction('create', ['name' => 'Tere', 'monthly_income' => '4.500.000'])->assertHasNoActionErrors();
-        $this->assertSame('4500000.00', Person::where('name', 'Tere')->value('monthly_income'));
+            ->callAction('create', ['name' => 'Tere', 'incomes' => [['description' => 'Salario', 'amount' => '4.500.000', 'currency' => 'COP']]])->assertHasNoActionErrors();
+        $this->assertSame('4500000.00', Person::where('name', 'Tere')->firstOrFail()->incomes()->value('amount'));
     }
 
     public function test_an_expense_needs_its_basics(): void
@@ -375,16 +382,228 @@ class BudgetTest extends TestCase
         $this->login();
 
         Livewire::test(ManagePeople::class)
-            ->callAction('create', ['name' => 'Ambos', 'monthly_income' => 1000])->assertHasActionErrors(['name']);
+            ->callAction('create', ['name' => 'Ambos'])->assertHasActionErrors(['name']);
 
         Livewire::test(ManagePeople::class)
-            ->callAction('create', ['name' => 'Ana', 'monthly_income' => 5000000])->assertHasNoActionErrors();
+            ->callAction('create', ['name' => 'Ana', 'incomes' => [['description' => 'Salario', 'amount' => 5000000, 'currency' => 'COP']]])->assertHasNoActionErrors();
         Livewire::test(ManagePeople::class)
-            ->callAction('create', ['name' => 'Ana', 'monthly_income' => 1])->assertHasActionErrors(['name']);
+            ->callAction('create', ['name' => 'Ana'])->assertHasActionErrors(['name']);
+        $this->assertSame(500000000, Person::where('name', 'Ana')->firstOrFail()->incomeCents());
 
         $this->assertSame('Todos', Person::sharedLabel());
         Person::create(['name' => 'Luis']);
         $this->assertSame('Ambos', Person::sharedLabel());
+    }
+
+    public function test_a_person_has_several_incomes_and_one_in_dollars_counts_in_pesos_at_its_rate(): void
+    {
+        $this->household();
+        $this->login();
+
+        // "4.000" in the rate field is four thousand, as in every money field of the panel.
+        Livewire::test(ManagePeople::class)->callAction('create', ['name' => 'Nora', 'incomes' => [
+            ['description' => 'Contrato', 'amount' => '2.000', 'currency' => 'USD', 'exchange_rate' => '4.000'],
+            ['description' => 'Arriendo', 'amount' => '900.000', 'currency' => 'COP'],
+        ]])->assertHasNoActionErrors();
+
+        $nora = Person::where('name', 'Nora')->firstOrFail();
+        $this->assertSame(
+            [['Contrato', '2000.00', 'USD', '4000.00', '8000000.00'], ['Arriendo', '900000.00', 'COP', '1.00', '900000.00']],
+            $nora->incomes->map(fn (Income $i): array => [$i->description, $i->amount, $i->currency, $i->exchange_rate, $i->base_amount])->all(),
+        );
+        $this->assertSame(890000000, $nora->incomeCents());
+
+        // The month adds it in pesos, and says where it comes from.
+        $this->assertSame(800000000 + 890000000, MonthSummary::report(self::JUNE)->income);
+        $this->get('/presupuesto?mes='.self::JUNE)->assertOk()
+            ->assertSee(self::money(['Contrato · US$ 2.000 × 4.000', '$ 8.000.000', 'Ingreso total', '$ 8.900.000']));
+        Livewire::test(ManagePeople::class)->assertSee(self::money(['$ 8.900.000', 'Contrato US$ 2.000 × 4.000 · Arriendo $ 900.000', '$ 16.900.000']));
+
+        // Editing opens with every amount formatted; a new rate changes the income, an untouched save does not.
+        $edit = Livewire::test(ManagePeople::class)->mountAction(TestAction::make('edit')->table($nora));
+        $rows = $edit->get('mountedActions.0.data.incomes');
+        $key = array_key_first($rows);
+        $this->assertSame([['2.000', '4.000'], ['900.000', '1']], array_values(array_map(fn (array $row): array => [$row['amount'], $row['exchange_rate']], $rows)));
+        $edit->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame(890000000, $nora->fresh()->incomeCents());
+
+        Livewire::test(ManagePeople::class)->mountAction(TestAction::make('edit')->table($nora))
+            ->set("mountedActions.0.data.incomes.{$key}.exchange_rate", '4.150,50')
+            ->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame(830100000 + 90000000, $nora->fresh()->incomeCents());
+
+        // Turning an income in pesos into dollars asks for the rate: the 1 it carried is not kept.
+        $rent = array_key_last($rows);
+        Livewire::test(ManagePeople::class)->mountAction(TestAction::make('edit')->table($nora))
+            ->set("mountedActions.0.data.incomes.{$rent}.currency", 'USD')
+            ->assertSet("mountedActions.0.data.incomes.{$rent}.exchange_rate", null)
+            ->callMountedAction()->assertHasActionErrors();
+        $this->assertSame('COP', $nora->incomes()->where('description', 'Arriendo')->value('currency'));
+
+        // Another currency needs its rate.
+        Livewire::test(ManagePeople::class)
+            ->callAction('create', ['name' => 'Otto', 'incomes' => [['description' => 'Contrato', 'amount' => '1.000', 'currency' => 'USD']]])
+            ->assertHasActionErrors();
+    }
+
+    public function test_savings_are_a_kind_of_their_own(): void
+    {
+        $this->household();
+        $this->login();
+        $home = Category::where('name', 'Hogar')->value('id');
+
+        Livewire::test(ManageItems::class)
+            ->callAction('create', ['description' => 'Cuenta de ahorro', 'units' => 1, 'unit_amount' => '500.000', 'kind' => 'savings', 'category_id' => $home])
+            ->assertHasNoActionErrors();
+        Livewire::test(ManageItems::class)
+            ->callAction('importItems', ['rows' => "Fondo de pensión\t1\t200000\t200000\tAhorro\tAna\tHogar"])->assertHasNoActionErrors();
+
+        $this->assertSame([ItemKind::Savings, ItemKind::Savings], [$this->item('Cuenta de ahorro')->kind, $this->item('Fondo de pensión')->kind]);
+        $this->assertSame(['budget' => 70000000, 'spent' => 0, 'items' => 2], MonthSummary::report(self::JUNE)->kinds['savings']);
+        $this->get('/presupuesto?mes='.self::JUNE)->assertOk()->assertSeeInOrder(['Por tipo de gasto', 'Fijo', 'Variable', 'Provisión', 'Ahorro']);
+    }
+
+    // --- Relatives: who an expense was for ---------------------------------------------------
+
+    public function test_an_expense_says_who_was_there_and_the_month_divides_it_among_them(): void
+    {
+        $this->household();
+        $this->login();
+        $food = Category::where('name', 'Alimentación')->value('id');
+
+        foreach (['Lola', 'Tito', 'Abuela'] as $name) {
+            Livewire::test(ManageMembers::class)->callAction('create', ['name' => $name])->assertHasNoActionErrors();
+        }
+        Livewire::test(ManageMembers::class)->callAction('create', ['name' => 'Lola'])->assertHasActionErrors(['name']);
+        [$lola, $tito, $granny] = Member::ordered()->pluck('id')->all();
+        $this->assertSame([1, 2, 3], Member::ordered()->pluck('sort_order')->all());
+
+        // From the expenses list and from the month page: the same form, the same list of relatives.
+        Livewire::test(ManageExpenses::class)->callAction('create', [
+            'description' => 'Almuerzo familiar', 'amount' => '100.000', 'spent_on' => '2026-06-20', 'period' => self::JUNE,
+            'category_id' => $food, 'member_ids' => [$lola, $tito, $granny],
+        ])->assertHasNoActionErrors();
+        Livewire::test(MonthPage::class, ['period' => self::JUNE])->mountAction('addExpense')
+            ->fillForm(['description' => 'Helado', 'amount' => 20000, 'category_id' => $food, 'member_ids' => [$tito]])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $lunch = Expense::where('description', 'Almuerzo familiar')->firstOrFail();
+        $this->assertSame([$lola, $tito, $granny], $lunch->members->modelKeys());
+        $this->assertSame([$tito], Expense::where('description', 'Helado')->firstOrFail()->members->modelKeys());
+
+        // 100.000 among three (the odd peso's cent goes to the first) + 20.000 for Tito alone.
+        $shares = MonthSummary::shares(self::JUNE);
+        $this->assertSame([[$lola, 3333334, 1], [$tito, 5333333, 2], [$granny, 3333333, 1]], array_map(fn (array $row): array => [$row['id'], $row['cents'], $row['count']], $shares->rows));
+        $this->assertSame(MonthSummary::report(self::JUNE)->spent, $shares->tagged + $shares->untagged);
+        $this->get('/presupuesto?mes='.self::JUNE)->assertOk()
+            ->assertSeeInOrder(self::money(['Por familiar', 'Lola', 'en 1 gasto', '$ 33.333,34', 'Tito', 'en 2 gastos', '$ 53.333,33', 'no tiene a nadie marcado']));
+
+        // Editing opens with who was there ticked; unticking one saves it.
+        $edit = Livewire::test(ManageExpenses::class)->filterTable('period', self::JUNE)->mountAction(TestAction::make('edit')->table($lunch));
+        $this->assertEqualsCanonicalizing([$lola, $tito, $granny], $edit->get('mountedActions.0.data.member_ids'));
+        $edit->fillForm(['member_ids' => [$lola]])->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame([$lola], $lunch->fresh()->members->modelKeys());
+
+        // The list filters by relative.
+        Livewire::test(ManageExpenses::class)->filterTable('period', self::JUNE)->filterTable('member', $tito)
+            ->assertCanSeeTableRecords(Expense::where('description', 'Helado')->get())->assertCanNotSeeTableRecords([$lunch]);
+
+        // Somebody on an expense cannot be deleted, only switched off: then they are not offered any more.
+        Livewire::test(ManageMembers::class)
+            ->assertActionHidden(TestAction::make('delete')->table(Member::find($lola)))
+            ->assertActionVisible(TestAction::make('delete')->table(Member::find($granny)));
+        Member::find($tito)->update(['is_active' => false]);
+        $this->assertSame([$lola => 'Lola', $granny => 'Abuela'], Member::choices());
+        $this->assertSame([$lola => 'Lola', $tito => 'Tito', $granny => 'Abuela'], Member::choices([$tito]));
+    }
+
+    // --- A person's own link -----------------------------------------------------------------
+
+    public function test_a_personal_link_shows_the_month_and_what_is_sent_from_it_waits_for_approval(): void
+    {
+        $this->household();
+        $ana = Person::where('name', 'Ana')->firstOrFail();
+        $luis = Person::where('name', 'Luis')->firstOrFail();
+        $food = Category::where('name', 'Alimentación')->value('id');
+        $lola = Member::create(['name' => 'Lola', 'sort_order' => 1])->id;
+        $tito = Member::create(['name' => 'Tito', 'sort_order' => 2])->id;
+        Expense::where('period', self::JUNE)->first()->update(['notes' => 'Nota privada del dueño']);
+
+        // No link until the owner creates one; then only that token opens it.
+        $this->get('/h/'.str_repeat('a', 40))->assertNotFound();
+        $this->login();
+        Livewire::test(ManagePeople::class)->mountAction(TestAction::make('link')->table($ana))
+            ->assertSchemaStateSet(['url' => $ana->fresh()->linkUrl()]);
+        $token = $ana->fresh()->access_token;
+        $this->assertSame(40, strlen($token));
+        auth()->logout();
+
+        $this->get("/h/{$token}?mes=".self::JUNE)->assertOk()
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+            ->assertSeeInOrder(['Este es el enlace de', 'Ana', 'Registrar un gasto', 'Junio 2026', 'Ingresos', 'Balance por persona', 'Gastos de Junio 2026', 'Arriendo junio'])
+            ->assertSee(self::money('$ 8.000.000'))
+            ->assertDontSee('Nota privada del dueño');
+        $this->get("/h/{$token}?mes=cualquiera")->assertOk();
+
+        // Sending an expense: it is a proposal in Ana's name, whatever the form says, and no expense yet.
+        $spent = MonthSummary::report(self::JUNE)->spent;
+        $form = ['description' => ' Mercado de la semana ', 'amount' => '185.500', 'spent_on' => '2026-06-20', 'category' => $food, 'members' => [$lola, 999], 'notes' => 'En efectivo', 'nonce' => str_repeat('n', 24), 'person_id' => $luis->id];
+        $this->post("/h/{$token}/gastos", $form)->assertRedirect("/h/{$token}")->assertSessionHas('status');
+        $this->post("/h/{$token}/gastos", $form)->assertRedirect("/h/{$token}");
+
+        $proposal = Proposal::sole();
+        $this->assertSame([$ana->id, 'Mercado de la semana', '185500.00', [$lola], true], [$proposal->person_id, $proposal->description, $proposal->amount, $proposal->member_ids, $proposal->isPending()]);
+        $this->assertSame($spent, MonthSummary::report(self::JUNE)->spent);
+        $this->get("/h/{$token}")->assertSeeInOrder(['Lo que enviaste', 'Mercado de la semana', 'Estaban: Lola', 'Por aprobar']);
+
+        // What cannot be read is refused, and says why.
+        $this->post("/h/{$token}/gastos", ['amount' => 'mucho', 'nonce' => str_repeat('x', 24)] + $form)->assertSessionHasErrorsIn('expense', ['amount']);
+        $this->post("/h/{$token}/gastos", ['category' => 9999, 'nonce' => str_repeat('y', 24)] + $form)->assertSessionHasErrorsIn('expense', ['category']);
+        $this->assertSame(1, Proposal::count());
+        $this->followingRedirects()->post("/h/{$token}/gastos", ['amount' => 'mucho', 'nonce' => str_repeat('v', 24)] + $form)->assertOk()
+            ->assertSee(['No entendí el valor', 'value="Mercado de la semana"', 'value="mucho"', 'value="En efectivo"'], false)
+            ->assertSee('name="members[]" value="'.$lola.'" checked', false);
+
+        // Only its sender takes it back, and only while it waits.
+        $luis->newAccessToken();
+        $this->post('/h/'.$luis->fresh()->access_token."/retirar/{$proposal->id}")->assertRedirect();
+        $this->assertSame(1, Proposal::count());
+
+        // The owner approves it in the panel: the form opens filled in, and what is saved is an expense.
+        $this->login();
+        $this->assertSame('1', ProposalResource::getNavigationBadge());
+        Livewire::test(ManageProposals::class)->mountAction(TestAction::make('approve')->table($proposal))
+            ->assertSchemaStateSet(['description' => 'Mercado de la semana', 'spent_on' => '2026-06-20', 'category_id' => $food, 'person_id' => 0, 'member_ids' => [$lola]])
+            // The amount reaches the browser formatted: its mask would read "185500.00" as 18.550.000.
+            ->assertSet('mountedActions.0.data.amount', '185.500')
+            ->fillForm(['member_ids' => [$lola, $tito], 'person_id' => $ana->id])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $expense = Expense::where('description', 'Mercado de la semana')->sole();
+        $this->assertSame(['185500.00', $ana->id, [$lola, $tito], 'variable'], [$expense->amount, $expense->person_id, $expense->members->modelKeys(), $expense->kind->value]);
+        $this->assertSame([ProposalStatus::Approved, $expense->id], [$proposal->fresh()->status, $proposal->fresh()->expense_id]);
+        $this->assertNull($proposal->fresh()->approve(['description' => 'Otra vez']));
+        $this->assertNull(ProposalResource::getNavigationBadge());
+
+        // One that is not approved stays out, and its sender sees why. A withdrawn one is gone.
+        auth()->logout();
+        $this->post("/h/{$token}/gastos", ['description' => 'Zapatos', 'nonce' => str_repeat('z', 24)] + $form);
+        $this->post("/h/{$token}/gastos", ['description' => 'Me equivoqué', 'nonce' => str_repeat('w', 24)] + $form);
+        $this->post("/h/{$token}/retirar/".Proposal::where('description', 'Me equivoqué')->value('id'))->assertSessionHas('status', 'Retirado.');
+        $this->login();
+        Livewire::test(ManageProposals::class)
+            ->callAction(TestAction::make('reject')->table(Proposal::where('description', 'Zapatos')->sole()), ['review_note' => 'Eso fue en mayo'])
+            ->assertHasNoActionErrors();
+        auth()->logout();
+        $this->assertSame(0, Expense::whereIn('description', ['Zapatos', 'Me equivoqué'])->count());
+        $this->get("/h/{$token}")->assertSeeInOrder(['Zapatos', 'Motivo: Eso fue en mayo', 'No aprobado'])->assertDontSee('Me equivoqué');
+
+        // Changing the link kills the old one; switching it off closes the page.
+        $ana->fresh()->newAccessToken();
+        $this->get("/h/{$token}")->assertNotFound();
+        $this->post("/h/{$token}/gastos", ['nonce' => str_repeat('q', 24)] + $form)->assertNotFound();
+        $ana->fresh()->disableAccess();
+        $this->assertNull($ana->fresh()->linkUrl());
     }
 
     // --- Importing from a spreadsheet -------------------------------------------------------

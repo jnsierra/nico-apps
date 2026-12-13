@@ -14,7 +14,7 @@ class ManagePeople extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            CreateAction::make()->label('Agregar persona')->modalWidth('md')
+            CreateAction::make()->label('Agregar persona')->modalWidth('2xl')
                 ->mutateDataUsing(fn (array $data): array => $data + ['sort_order' => (int) Person::max('sort_order') + 1]),
         ];
     }

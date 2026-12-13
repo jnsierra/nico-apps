@@ -50,7 +50,7 @@ class PasteImportTest extends TestCase
         $this->assertSame([
             'Fila 1 (Mercado): no se entiende el valor «mucho».',
             'Fila 2 (Arriendo): falta la categoría.',
-            'Fila 3 (Gimnasio): el tipo «Mensual» no es Fijo, Variable ni Provisión.',
+            'Fila 3 (Gimnasio): el tipo «Mensual» no es Fijo, Variable, Provisión ni Ahorro.',
             'Fila 4 (Gasolina): no se entienden las unidades «dos».',
         ], $result['errors']);
     }
@@ -92,7 +92,7 @@ class PasteImportTest extends TestCase
             'Fila 3: falta la descripción.',
             'Fila 4 (Almuerzo): no se entiende el monto «0».',
             'Fila 5 (Almuerzo): falta la categoría.',
-            'Fila 6 (Almuerzo): el tipo «Raro» no es Fijo, Variable ni Provisión.',
+            'Fila 6 (Almuerzo): el tipo «Raro» no es Fijo, Variable, Provisión ni Ahorro.',
         ], $result['errors']);
     }
 
@@ -149,6 +149,7 @@ class PasteImportTest extends TestCase
     {
         $this->assertSame(ItemKind::Provision, ItemKind::fromLabel(' provision '));
         $this->assertSame(ItemKind::Provision, ItemKind::fromLabel('Provisión'));
+        $this->assertSame(ItemKind::Savings, ItemKind::fromLabel('ahorro'));
         $this->assertSame(ItemKind::Fixed, ItemKind::fromLabel('FIJO'));
         $this->assertNull(ItemKind::fromLabel(''));
     }

@@ -9,11 +9,13 @@ use App\Modules\Budget\Filament\Support\OwnerField;
 use App\Modules\Budget\Models\Category;
 use App\Modules\Budget\Models\Expense;
 use App\Modules\Budget\Models\Item;
+use App\Modules\Budget\Models\Member;
 use App\Modules\Budget\Support\Period;
 use App\Support\Money;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -28,6 +30,7 @@ use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 
 class ExpenseResource extends Resource
@@ -93,6 +96,13 @@ class ExpenseResource extends Resource
                 ->required(),
             Select::make('kind')->label('Tipo')->options(ItemKind::class)->default(ItemKind::Variable->value)->required()->selectablePlaceholder(false),
             OwnerField::select(),
+            // Who was there. A plain list, not a relationship: Expense::record() saves it, here and wherever this form is used.
+            CheckboxList::make('member_ids')->label('Quiénes estaban')
+                ->helperText('Opcional. El gasto se divide en partes iguales entre quienes marques.')
+                ->options(fn (Get $get): array => Member::choices((array) $get('member_ids')))
+                ->columns(['default' => 2, 'sm' => 3])
+                ->visible(fn (): bool => Member::exists())
+                ->columnSpanFull(),
             Textarea::make('notes')->label('Notas')->rows(2)->maxLength(2000)->columnSpanFull(),
         ];
     }
@@ -101,13 +111,14 @@ class ExpenseResource extends Resource
     {
         return $table
             ->defaultSort(fn ($query) => $query->orderByDesc('spent_on')->orderByDesc('id'))
-            ->modifyQueryUsing(fn ($query) => $query->with(['category', 'person', 'item']))
+            ->modifyQueryUsing(fn ($query) => $query->with(['category', 'person', 'item', 'members']))
             ->columns([
                 TextColumn::make('spent_on')->label('Fecha')->date('j M Y')->sortable(),
                 TextColumn::make('description')->label('Gasto')->weight('medium')->wrap()->searchable()
                     ->description(fn (Expense $record): string => $record->category->name.($record->item ? ' · '.$record->item->description : '')),
                 TextColumn::make('person.name')->label('De quién')->state(fn (Expense $record): string => OwnerField::name($record->person)),
-                TextColumn::make('kind')->label('Tipo')->badge()->color('gray'),
+                TextColumn::make('members.name')->label('Quiénes estaban')->badge()->color('gray')->placeholder('—')->toggleable(),
+                TextColumn::make('kind')->label('Tipo')->badge()->color('gray')->toggleable(),
                 TextColumn::make('amount')->label('Monto')->sortable()->alignEnd()
                     ->formatStateUsing(fn (Expense $record): string => Money::format(Money::toCents($record->amount)))
                     ->summarize(Sum::make()->label('Total')->formatStateUsing(fn (mixed $state): string => Money::format(Money::toCents((string) $state)))),
@@ -117,9 +128,16 @@ class ExpenseResource extends Resource
                 SelectFilter::make('category_id')->label('Categoría')->options(fn (): array => Category::orderBy('name')->pluck('name', 'id')->all()),
                 OwnerField::filter(),
                 SelectFilter::make('kind')->label('Tipo')->options(ItemKind::class),
+                SelectFilter::make('member')->label('Familiar')
+                    ->options(fn (): array => Member::ordered()->pluck('name', 'id')->all())
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->whereHas('members', fn (Builder $q) => $q->whereKey((int) $data['value']))),
             ])
             ->recordActions([
-                EditAction::make()->iconButton(),
+                EditAction::make()->iconButton()->modalWidth('2xl')
+                    ->mutateRecordDataUsing(fn (array $data, Expense $record): array => $data + ['member_ids' => $record->members->modelKeys()])
+                    ->using(fn (Expense $record, array $data): Expense => Expense::record($data, $record)),
                 DeleteAction::make()->iconButton(),
             ])
             ->paginated([25, 50, 100])

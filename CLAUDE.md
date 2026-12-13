@@ -25,9 +25,13 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
     comensales marcados "paga / no paga" y "X cubre un % de la cuenta de Y", también para quien no paga. También lleva los pagos: quién
     le pagó al restaurante (reserva, resto), quién le devolvió a quién, saldo de cada uno y quién le paga a
     quién.
-  - *Presupuesto* (`/presupuesto`): personas con ingreso, categorías, ítems del presupuesto mensual, gastos
+  - *Presupuesto* (`/presupuesto`): personas con sus ingresos (varios por persona, en pesos o en otra moneda con su tasa), categorías, ítems del presupuesto mensual, gastos
     por mes y el resumen del mes (presupuesto contra gastado, pagado/pendiente, balance por persona). Reemplaza
     el Excel `Presupuesto_Mensual.xlsx`; los datos se pegan desde Excel con «Importar».
+- **Presupuesto, segunda tanda (hecha en local, 2026-12-12; sin publicar):** varios ingresos por persona
+  en pesos o en otra moneda con su tasa, tipo «Ahorro», familiares que se marcan en cada gasto («quiénes
+  estaban», con el reparto «Por familiar» en el resumen) y enlace personal `/h/{token}` desde el que una
+  persona del hogar ve el mes y envía gastos que el dueño aprueba en «Por aprobar».
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -85,6 +89,13 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   («Repartido X de Y»); nunca se bloquea el formulario por eso.
 - Restaurante: la plata que se movió siempre es un pago (`dining_payments`; `to_diner_id` nulo = al
   restaurante). No hay marcas de "ya pagó": el saldo sale de los pagos.
+- Presupuesto: el ingreso de una persona es la suma de sus `budget_incomes` (`Person::incomeCents()`), cada
+  uno en su moneda y pasado a pesos con su tasa (`base_amount`). La tasa se escribe a mano en un
+  `MoneyInput` y es una sola para todos los meses. «Ahorro» es un tipo de ítem (`ItemKind::Savings`), no
+  una resta del ingreso.
+- Presupuesto: los familiares (`budget_members`) son nombres que se marcan en un gasto («quiénes
+  estaban»), no `budget_people`. Un gasto se crea o edita desde un formulario siempre con
+  `Expense::record()`, que guarda también esa lista; el reparto por familiar es `MemberShares` (puro).
 - Presupuesto: el mes de un gasto es su `period` (`2026-06`), no el mes de su fecha (el mes del hogar
   arranca con la quincena). El dueño «Ambos» es `person_id` nulo. Hay un solo presupuesto para todos los
   meses.
@@ -104,9 +115,10 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   (corre solo tras `composer install/update` en local) y **van en git**: el servidor no puede generarlos.
   No editarlos a mano; tras actualizar Filament, commitear lo que cambie ahí.
 - Lo único público es lo que un módulo enruta en `routes/web.php`. Hoy: `/v/{token}` (resumen de un viaje,
-  solo lectura) y `/p/{token}` (cuenta de un participante, con formularios). Llevan `noindex`, no muestran
+  solo lectura), `/p/{token}` (cuenta de un participante, con formularios) y `/h/{token}` (el mes del
+  presupuesto para una persona del hogar, con formulario de gastos). Llevan `noindex`, no muestran
   las notas que el dueño escribe en el panel, y **nunca escriben en las cuentas**: lo que llega por un
-  formulario público es una fila de `trip_proposals` hasta que el dueño la aprueba.
+  formulario público es una fila de `trip_proposals` o `budget_proposals` hasta que el dueño la aprueba.
 - Un monto escrito a mano en una página pública se lee con `Money::parseLocal()` (`120.000` = ciento veinte
   mil), no con `Money::toCents()`. En un formulario público, quién envía sale del token de la URL, no del
   formulario.

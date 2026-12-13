@@ -23,8 +23,12 @@ class BudgetSeeder extends Seeder
             return;
         }
 
-        $ana = Person::create(['name' => 'Ana', 'monthly_income' => '5000000', 'sort_order' => 1]);
-        $luis = Person::create(['name' => 'Luis', 'monthly_income' => '3000000', 'sort_order' => 2]);
+        // Income: 8.000.000 a month. Ana's 5.000.000 are a salary and a rent; Luis has one income.
+        $ana = Person::create(['name' => 'Ana', 'sort_order' => 1]);
+        $ana->incomes()->create(['description' => 'Salario', 'amount' => '4200000', 'sort_order' => 1]);
+        $ana->incomes()->create(['description' => 'Arriendo del local', 'amount' => '800000', 'sort_order' => 2]);
+        $luis = Person::create(['name' => 'Luis', 'sort_order' => 2]);
+        $luis->incomes()->create(['description' => 'Salario', 'amount' => '3000000', 'sort_order' => 1]);
         $owners = ['Ana' => $ana->id, 'Luis' => $luis->id, 'Ambos' => null];
 
         $categories = [];

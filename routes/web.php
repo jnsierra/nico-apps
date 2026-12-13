@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Budget\Http\HouseholdLinkController;
 use App\Modules\Trips\Http\ParticipantStatementController;
 use App\Modules\Trips\Http\TripShareController;
 use Illuminate\Support\Facades\Route;
@@ -21,6 +22,17 @@ Route::prefix('p/{token}')->where(['token' => '[A-Za-z0-9]{40}', 'proposal' => '
         Route::middleware('throttle:trip-statement')->group(function (): void {
             Route::post('gastos', 'storeExpense')->name('.expense');
             Route::post('pagos', 'storePayment')->name('.payment');
+            Route::post('retirar/{proposal}', 'withdraw')->name('.withdraw');
+        });
+    });
+
+// Budget: the household's month for one of its people (read-only), and where they send expenses, which
+// wait for the owner's approval. Same rules as p/{token}: the token is the only key.
+Route::prefix('h/{token}')->where(['token' => '[A-Za-z0-9]{40}', 'proposal' => '[0-9]+'])
+    ->controller(HouseholdLinkController::class)->name('budget.link')->group(function (): void {
+        Route::get('/', 'show')->middleware('throttle:60,1');
+        Route::middleware('throttle:budget-link')->group(function (): void {
+            Route::post('gastos', 'store')->name('.expense');
             Route::post('retirar/{proposal}', 'withdraw')->name('.withdraw');
         });
     });

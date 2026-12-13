@@ -6,6 +6,8 @@ use App\Modules\Budget\Enums\ItemKind;
 use App\Modules\Budget\Support\Period;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\DB;
 
 /** Money really spent, charged to one month of the budget. */
 class Expense extends Model
@@ -34,6 +36,35 @@ class Expense extends Model
     public function setPersonIdAttribute(mixed $value): void
     {
         $this->attributes['person_id'] = $value ?: null;
+    }
+
+    /**
+     * Saves an expense with the relatives it was for. 'member_ids' is not a column: it is the list
+     * ticked in the form; when the key is missing, who it was for is left as it was.
+     *
+     * @param  array<string, mixed>  $data  as the expense form gives it
+     */
+    public static function record(array $data, ?self $expense = null): self
+    {
+        $members = array_key_exists('member_ids', $data) ? array_map('intval', (array) $data['member_ids']) : null;
+        unset($data['member_ids']);
+
+        return DB::transaction(function () use ($data, $members, $expense): self {
+            $expense ??= new self;
+            $expense->fill($data)->save();
+
+            if ($members !== null) {
+                $expense->members()->sync(Member::whereIn('id', $members)->pluck('id')->all());
+            }
+
+            return $expense;
+        });
+    }
+
+    /** Who it was for: the relatives ticked on it. */
+    public function members(): BelongsToMany
+    {
+        return $this->belongsToMany(Member::class, 'budget_expense_member')->orderBy('budget_members.sort_order')->orderBy('budget_members.id');
     }
 
     public function person(): BelongsTo

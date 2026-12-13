@@ -28,5 +28,11 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(10)->by('trip-statement:'.$request->route('token')),
             Limit::perMinute(60)->by('trip-statement-ip:'.$request->ip()),
         ]);
+
+        // Budget: what a person of the household sends from their link. Same idea.
+        RateLimiter::for('budget-link', fn (Request $request) => [
+            Limit::perMinute(10)->by('budget-link:'.$request->route('token')),
+            Limit::perMinute(60)->by('budget-link-ip:'.$request->ip()),
+        ]);
     }
 }

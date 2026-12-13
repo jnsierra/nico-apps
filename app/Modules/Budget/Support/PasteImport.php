@@ -40,7 +40,7 @@ final class PasteImport
                 $unitCents === null => "no se entiende el valor «{$unit}»",
                 $unitsRead === null || $unitsRead <= 0 => "no se entienden las unidades «{$units}»",
                 $category === '' => 'falta la categoría',
-                $kind !== '' && ItemKind::fromLabel($kind) === null => "el tipo «{$kind}» no es Fijo, Variable ni Provisión",
+                $kind !== '' && ItemKind::fromLabel($kind) === null => "el tipo «{$kind}» no es ".ItemKind::noneOfThem(),
                 default => null,
             };
 
@@ -83,7 +83,7 @@ final class PasteImport
                 $description === '' => 'falta la descripción',
                 $cents === null || $cents <= 0 => "no se entiende el monto «{$amount}»",
                 $category === '' => 'falta la categoría',
-                $kind !== '' && ItemKind::fromLabel($kind) === null => "el tipo «{$kind}» no es Fijo, Variable ni Provisión",
+                $kind !== '' && ItemKind::fromLabel($kind) === null => "el tipo «{$kind}» no es ".ItemKind::noneOfThem(),
                 default => null,
             };
 

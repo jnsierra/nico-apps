@@ -56,14 +56,17 @@ app/
       Pages/{ListBills,CreateBill,EditBill}.php
       RelationManagers/ItemsRelationManager.php  los ítems de la factura, bajo «Datos de la cuenta»
   Modules/Budget/                        módulo de presupuesto (namespace App\Modules\Budget)
-    Models/{Person,Category,Item,Expense}.php  personas con ingreso, categorías, ítems del presupuesto, gastos
-    Enums/ItemKind.php                   fijo | variable | provisión
+    Models/{Person,Income,Category,Item,Expense}.php  personas, sus ingresos, categorías, ítems del presupuesto, gastos
+    Enums/ItemKind.php                   fijo | variable | provisión | ahorro
     Support/MonthReport.php              el cálculo: un mes contra el presupuesto (puro, sin BD)
+    Support/MemberShares.php             cuánto del mes fue por cada familiar (puro, sin BD)
+    Models/{Member,Proposal}.php         familiares que se marcan en un gasto; gasto enviado desde un enlace, por aprobar
+    Http/HouseholdLinkController.php     /h/{token}: el mes para una persona del hogar y su formulario de gastos
     Support/MonthSummary.php             lee la BD y deja el mes listo para mostrar
     Support/Period.php                   el mes como etiqueta "2026-06": validar, mover, nombrar, proponer
     Support/PasteImport.php              lee filas pegadas desde Excel (puro); Importer.php las guarda
     Filament/Pages/MonthPage.php         /presupuesto: resumen del mes
-    Filament/Resources/{Expenses,Items,Categories,People}/  una tabla con formulario en ventana cada una
+    Filament/Resources/{Expenses,Proposals,Items,Categories,People,Members}/  una tabla con formulario en ventana cada una
     Filament/Support/OwnerField.php      el campo y el filtro "De quién es" (una persona o todos)
     Filament/Support/ImportAction.php    el botón «Importar» de gastos y de presupuesto
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
@@ -84,6 +87,8 @@ database/
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
   migrations/2026_12_12_000006_*         tipo de cuenta, valor fijo por comensal, dining_items y de quién es cada ítem
+  migrations/2026_12_12_000007_*         budget_incomes; quita monthly_income de las personas (lo pasa a un ingreso)
+  migrations/2026_12_12_000008_*         budget_members y su cruce con gastos, access_token en personas, budget_proposals
   seeders/PaipaSeeder.php                viaje de ejemplo, solo local (make seed) y base de las pruebas
   seeders/BudgetSeeder.php               presupuesto de un hogar inventado: ídem
 resources/views/trips/
@@ -94,6 +99,8 @@ resources/views/trips/
   _summary.blade.php                     totales, transferencias, saldos y categorías (lo comparten ambas)
 resources/views/dining/split.blade.php   reparto de una cuenta dentro del panel
 resources/views/budget/month.blade.php   resumen del mes dentro del panel
+resources/views/budget/link.blade.php    página de una persona del hogar: el mes y su formulario de gastos
+resources/views/budget/_summary.blade.php  el resumen del mes (lo comparten el panel y el enlace)
 public/trips.css                         estilos de las vistas propias de todos los módulos (clases trip-*)
 public/{css,js,fonts}/filament/          assets del panel, generados por filament:assets (van en git)
 lang/es/{validation,auth}.php            mensajes en español (Laravel solo trae inglés)
@@ -104,8 +111,8 @@ tests/Feature/TripsTest.php              acceso, liquidación desde la BD, formu
 tests/Unit/BillSplitTest.php             reparto: cupos, valor fijo, ítems, quien no paga, coberturas, descuadre
 tests/Unit/BillAccountsTest.php          saldos y pagos sugeridos: abono, resto, devolución, pago de más
 tests/Feature/DiningTest.php             acceso, los dos tipos de cuenta, ítems, editar comensal, cubrir, pagos
-tests/Unit/{MonthReport,PasteImport}Test.php   el mes contra el presupuesto; filas pegadas desde Excel
-tests/Feature/BudgetTest.php             acceso, resumen del mes, gastos, presupuesto, importar
+tests/Unit/{MonthReport,PasteImport,MemberShares}Test.php   el mes contra el presupuesto; filas pegadas desde Excel; reparto por familiar
+tests/Feature/BudgetTest.php             acceso, resumen del mes, gastos, presupuesto, importar, familiares, enlace personal y aprobación
 ```
 
 ## Módulos
@@ -146,6 +153,10 @@ el mismo usuario.
 | `/presupuesto/gastos` | Gastos, filtrados por mes | Sesión |
 | `/presupuesto/items` | El presupuesto mensual, línea por línea | Sesión |
 | `/presupuesto/categorias`, `/presupuesto/personas` | Categorías; personas e ingresos | Sesión |
+| `/presupuesto/familiares` | Familiares que se marcan en un gasto | Sesión |
+| `/presupuesto/por-aprobar` | Gastos enviados desde un enlace personal: aprobar o no | Sesión |
+| `/h/{token}?mes=2026-06` | Resumen del mes del hogar y sus gastos, solo lectura | Quien tenga el enlace de esa persona |
+| `POST /h/{token}/gastos`, `/retirar/{id}` | Enviar un gasto por aprobar, o retirarlo | Ídem (sin CSRF, 10/min por enlace) |
 | `/up` | Estado de la app (Laravel) | Público |
 
 ## Viajes
@@ -540,7 +551,38 @@ y cómo queda cada persona.
 erDiagram
   budget_people {
     string name "único"
-    decimal monthly_income
+    string access_token "nullable, único; enlace personal"
+    int sort_order
+  }
+  budget_members {
+    string name "único"
+    bool is_active "apagado, no sale en gastos nuevos"
+    int sort_order
+  }
+  budget_expense_member {
+    bigint expense_id FK
+    bigint member_id FK
+  }
+  budget_proposals {
+    bigint person_id FK "quién lo envió: sale del enlace"
+    date spent_on
+    char period
+    string description
+    bigint category_id FK "nullable"
+    decimal amount
+    json member_ids "nullable"
+    string status "pending | approved | rejected (ProposalStatus)"
+    string review_note "nullable"
+    bigint expense_id FK "nullable; el gasto en que quedó"
+    string nonce "único"
+  }
+  budget_incomes {
+    bigint person_id FK
+    string description "Contrato, Arriendo…"
+    decimal amount "en su moneda"
+    char currency "COP por defecto; USD, EUR"
+    decimal exchange_rate "pesos por 1 de la moneda; 1 en pesos"
+    decimal base_amount "amount x exchange_rate; lo calcula el modelo"
     int sort_order
   }
   budget_categories {
@@ -552,7 +594,7 @@ erDiagram
     decimal units "veces al mes"
     decimal unit_amount
     decimal amount "units x unit_amount; lo calcula el modelo"
-    string kind "fixed | variable | provision (ItemKind)"
+    string kind "fixed | variable | provision | savings (ItemKind)"
     bigint person_id FK "nullable; null = de todos (Ambos)"
     bigint category_id FK
     bool is_active "apagado, no cuenta en el presupuesto"
@@ -569,11 +611,15 @@ erDiagram
     bigint budget_item_id FK "nullable; el ítem que paga"
     text notes "nullable"
   }
+  budget_people ||--o{ budget_incomes : ""
   budget_people ||--o{ budget_items : ""
   budget_people ||--o{ budget_expenses : ""
   budget_categories ||--o{ budget_items : ""
   budget_categories ||--o{ budget_expenses : ""
   budget_items ||--o{ budget_expenses : "budget_item_id"
+  budget_expenses ||--o{ budget_expense_member : ""
+  budget_members ||--o{ budget_expense_member : ""
+  budget_people ||--o{ budget_proposals : "quién lo envió"
 ```
 
 - **Un solo presupuesto.** Los ítems valen para todos los meses, como la hoja «Presupuesto» del Excel. Cambiar
@@ -587,6 +633,12 @@ erDiagram
   personas y «Todos» con otra cantidad. En los formularios es la opción 0 (`OwnerField`); los modelos la
   guardan como nulo. Lo compartido se divide entre las personas **por partes iguales**.
 - **Categorías y personas son filas**, no enums: son palabras del usuario. El tipo de gasto sí es un enum.
+- **Ingresos.** Una persona tiene uno o varios (`budget_incomes`): un contrato, un arriendo. Cada uno en su
+  moneda y con su tasa a pesos, escrita a mano. El ingreso de la persona es la suma de los `base_amount`
+  (`Person::incomeCents()`); el presupuesto y los gastos siguen en pesos. Hay **una sola tasa** por ingreso,
+  no una por mes: cambiarla cambia el ingreso de todos los meses, también los pasados.
+- **Ahorro** es un tipo más (`ItemKind::Savings`): se ve aparte en «Por tipo», pero un aporte al ahorro
+  cuenta en «Gastado» y en el balance de cada persona como cualquier línea.
 - **Borrado.** Una categoría o persona en uso no se puede borrar (`RESTRICT`; el panel no ofrece el botón).
   Borrar un ítem conserva sus gastos, ya sin ítem (`nullOnDelete`).
 
@@ -613,7 +665,34 @@ totales, el cruce por categoría, por tipo y por dueño, el estado de cada ítem
   ítem del presupuesto llena categoría, tipo y dueño.
 - **Presupuesto mensual**: los ítems, con unidades × valor, total, y un interruptor «Activo». Se ordenan
   arrastrando.
-- **Categorías** y **Personas e ingresos**: tablas cortas.
+- **Categorías**, **Familiares** y **Personas e ingresos**: tablas cortas. Una persona se edita con la lista de sus
+  ingresos; la tasa es un campo de dinero (`4.000` es cuatro mil), no un número plano.
+
+### Familiares: quiénes estaban
+
+- `budget_members` es la lista de la familia (nombre, activo, orden); `budget_expense_member` dice quiénes
+  estaban en cada gasto. **No son `budget_people`**: no tienen ingreso ni presupuesto, y no entran en el
+  reparto de lo compartido.
+- En el formulario de un gasto es una lista de casillas (`member_ids`), que no es una columna: la guarda
+  `Expense::record()`, el único camino para crear o editar un gasto desde un formulario (lista de gastos,
+  resumen del mes y aprobación).
+- `MemberShares::compute()` divide cada gasto **en partes iguales** entre los marcados
+  (`Allocation::byWeight()`; el centavo indivisible va al primero de la lista) y deja aparte lo que no
+  tiene a nadie. El resumen lo muestra en «Por familiar». Lo marcado + lo sin marcar = lo gastado.
+- Un familiar con gastos no se borra (`RESTRICT`): se apaga, y deja de salir en gastos nuevos.
+
+### Enlace personal y gastos por aprobar
+
+- Cada persona del hogar puede tener un enlace (`budget_people.access_token`, 40 caracteres), que el dueño
+  crea, cambia o apaga en «Personas e ingresos». `/h/{token}` muestra el mismo resumen del mes que el panel
+  (ingresos y balances incluidos), la lista de gastos del mes **sin notas**, y un formulario.
+- Lo que se envía por el formulario es una fila de `budget_proposals`, nunca un gasto. Quién lo envía sale
+  del token; el monto se lee con `Money::parseLocal()`; un `nonce` evita el doble envío; hay tope de
+  pendientes por persona (`Proposal::MAX_PENDING`).
+- El dueño lo ve en «Por aprobar» (con contador en el menú). **Aprobar** abre el formulario de gasto ya
+  lleno (dueño «de todos», tipo Variable, el mes en uso) para completarlo; al guardar, `Proposal::approve()`
+  crea el gasto y la propuesta recuerda cuál fue. **No aprobar** guarda un motivo opcional que el remitente
+  ve en su enlace. Mientras espera, el remitente puede retirarlo.
 
 ### Importar desde Excel
 

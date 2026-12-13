@@ -4,19 +4,58 @@ namespace App\Modules\Budget\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
-/** Somebody the budget belongs to, with their monthly income. A name, not a user. */
+/** Somebody the budget belongs to, with what they receive every month. A name, not a user. */
 class Person extends Model
 {
     protected $table = 'budget_people';
 
-    protected $fillable = ['name', 'monthly_income', 'sort_order'];
+    protected $fillable = ['name', 'sort_order'];
 
-    protected $attributes = ['monthly_income' => 0];
+    protected $hidden = ['access_token'];
 
-    protected function casts(): array
+    public function incomes(): HasMany
     {
-        return ['monthly_income' => 'decimal:2'];
+        return $this->hasMany(Income::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /** What the person receives a month, in pesos: the sum of their incomes at each one's rate. */
+    public function incomeCents(): int
+    {
+        return $this->incomes->sum(fn (Income $income): int => $income->baseCents());
+    }
+
+    /** Their own page (/h/{token}): the month of the household, and where they send expenses. */
+    public function linkUrl(): ?string
+    {
+        return $this->access_token ? route('budget.link', $this->access_token) : null;
+    }
+
+    /** Switches the personal link on, or replaces it: the previous one stops working. */
+    public function newAccessToken(): void
+    {
+        $this->forceFill(['access_token' => Str::random(40)])->save();
+    }
+
+    /** The link, created the first time it is asked for. */
+    public function openAccess(): string
+    {
+        if (! $this->access_token) {
+            $this->newAccessToken();
+        }
+
+        return $this->linkUrl();
+    }
+
+    public function disableAccess(): void
+    {
+        $this->forceFill(['access_token' => null])->save();
+    }
+
+    public function proposals(): HasMany
+    {
+        return $this->hasMany(Proposal::class);
     }
 
     public function items(): HasMany

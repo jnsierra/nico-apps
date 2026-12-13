@@ -133,3 +133,13 @@
 .trip-whose span { font-size: 0.875rem; font-weight: 600; opacity: 0.9; }
 .trip-whose strong { font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .trip-row-me { margin: 0 -0.75rem; padding-left: 0.75rem; padding-right: 0.75rem; border-radius: 0.5rem; background: #f0fdfa; }
+
+/* Budget: a person's own link. Month switcher and the relatives to tick on an expense. */
+.trip-months { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.trip-months strong { font-size: 1.125rem; }
+.trip-months a { color: var(--trip-accent); font-size: 0.875rem; font-weight: 600; text-decoration: none; }
+.trip-months a:hover { text-decoration: underline; }
+.trip-checks > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.trip-checks label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.25rem 0.875rem; border: 1px solid #d4d4d8; border-radius: 999px; background: #fff; cursor: pointer; }
+.trip-checks label:has(input:checked) { border-color: var(--trip-accent); background: #f0fdfa; font-weight: 600; }
+.trip-checks input { width: 1.125rem; height: 1.125rem; accent-color: var(--trip-accent); }

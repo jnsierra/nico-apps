@@ -5,7 +5,9 @@ namespace App\Modules\Budget\Support;
 use App\Modules\Budget\Enums\ItemKind;
 use App\Modules\Budget\Models\Category;
 use App\Modules\Budget\Models\Expense;
+use App\Modules\Budget\Models\Income;
 use App\Modules\Budget\Models\Item;
+use App\Modules\Budget\Models\Member;
 use App\Modules\Budget\Models\Person;
 use App\Support\Money;
 
@@ -19,6 +21,7 @@ final class MonthSummary
      * @param  list<array{name: string, facts: list<array{label: string, value: string}>, planned: string, planned_cents: int, real: string, real_cents: int}>  $people
      * @param  list<array{name: string, budget: string, spent: string, items: int}>  $owners
      * @param  list<array{name: string, budget: string, spent: string, items: int}>  $kinds
+     * @param  list<array{name: string, amount: string, count: string}>  $members  what each relative accounts for
      */
     private function __construct(
         public readonly string $period,
@@ -33,12 +36,46 @@ final class MonthSummary
         public readonly array $owners,
         public readonly array $kinds,
         public readonly ?string $unlinked,
+        public readonly array $members = [],
+        public readonly ?string $untagged = null,
     ) {}
+
+    /** The month's expenses divided among the relatives ticked on each one. */
+    public static function shares(string $period): MemberShares
+    {
+        $expenses = Expense::where('period', $period)->with('members:id')->get()->map(fn (Expense $expense): array => [
+            'cents' => Money::toCents($expense->amount), 'members' => $expense->members->modelKeys(),
+        ])->all();
+
+        return MemberShares::compute(Member::ordered()->pluck('name', 'id')->all(), $expenses);
+    }
+
+    /**
+     * The expenses of the month, newest first, ready to list. Without the notes: those are the owner's.
+     *
+     * @return list<array{date: string, description: string, about: string, amount: string}>
+     */
+    public static function expenses(string $period): array
+    {
+        $shared = Person::sharedLabel();
+
+        return Expense::where('period', $period)->with(['category', 'person', 'members'])->orderByDesc('spent_on')->orderByDesc('id')->get()
+            ->map(fn (Expense $expense): array => [
+                'date' => $expense->spent_on->translatedFormat('j M'),
+                'description' => $expense->description,
+                'about' => implode(' · ', array_filter([
+                    $expense->category->name,
+                    $expense->person?->name ?? $shared,
+                    $expense->members->isEmpty() ? null : 'Estaban: '.$expense->members->pluck('name')->implode(', '),
+                ])),
+                'amount' => Money::format(Money::toCents($expense->amount)),
+            ])->all();
+    }
 
     public static function report(string $period): MonthReport
     {
-        $people = Person::orderBy('sort_order')->orderBy('id')->get()
-            ->mapWithKeys(fn (Person $p): array => [$p->id => ['name' => $p->name, 'income' => Money::toCents($p->monthly_income)]])->all();
+        $people = Person::with('incomes')->orderBy('sort_order')->orderBy('id')->get()
+            ->mapWithKeys(fn (Person $p): array => [$p->id => ['name' => $p->name, 'income' => $p->incomeCents()]])->all();
 
         $items = Item::where('is_active', true)->orderBy('sort_order')->orderBy('id')->get()->map(fn (Item $item): array => [
             'id' => $item->id, 'description' => $item->description, 'cents' => Money::toCents($item->amount),
@@ -104,12 +141,24 @@ final class MonthSummary
         // Pending first: it is the list of what is still to be paid this month.
         usort($items, fn (array $a, array $b): int => $a['paid'] <=> $b['paid']);
 
+        // Where the income comes from, when one figure does not say it: several sources, or another currency.
+        $sources = [];
+        foreach (Income::orderBy('sort_order')->orderBy('id')->get()->groupBy('person_id') as $personId => $incomes) {
+            if ($incomes->count() > 1 || $incomes->first()->isForeign()) {
+                $sources[$personId] = $incomes->map(fn (Income $income): array => [
+                    'label' => $income->description.($income->isForeign() ? ' · '.$income->conversionLabel() : ''),
+                    'value' => $money($income->baseCents()),
+                ])->all();
+            }
+        }
+
         $people = [];
         foreach ($report->people as $id => $row) {
             $people[] = [
                 'name' => $names[$id],
                 'facts' => [
-                    ['label' => 'Ingreso', 'value' => $money($row['income'])],
+                    ...($sources[$id] ?? []),
+                    ['label' => isset($sources[$id]) ? 'Ingreso total' : 'Ingreso', 'value' => $money($row['income'])],
                     ['label' => 'Presupuesto propio', 'value' => $money($row['own_budget'])],
                     ['label' => 'Su parte de lo compartido', 'value' => $money($row['shared_budget'])],
                     ['label' => 'Gastado propio', 'value' => $money($row['own_spent'])],
@@ -149,6 +198,13 @@ final class MonthSummary
             $owners,
             $kinds,
             $report->unlinked > 0 && $report->items ? $money($report->unlinked) : null,
+            array_map(fn (array $row): array => [
+                'name' => $row['name'],
+                'amount' => $money($row['cents']),
+                'count' => $row['count'] === 1 ? 'en 1 gasto' : "en {$row['count']} gastos",
+            ], ($shares = self::shares($period))->rows),
+            // Only worth saying once somebody is ticked somewhere: before that, everything is "nobody".
+            $shares->rows && $shares->untagged > 0 ? $money($shares->untagged) : null,
         );
     }
 

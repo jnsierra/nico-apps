@@ -12,9 +12,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Same for a person's link to the household budget (h/*).
         // A participant's page is opened from a chat and left open for hours: its link token is the
         // secret, so a stale session must not lose the form ("Page Expired").
-        $middleware->preventRequestForgery(except: ['p/*']);
+        $middleware->preventRequestForgery(except: ['p/*', 'h/*']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

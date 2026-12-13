@@ -37,7 +37,7 @@ class ItemResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = 'Presupuesto';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 4;
 
     protected static ?string $slug = 'presupuesto/items';
 
