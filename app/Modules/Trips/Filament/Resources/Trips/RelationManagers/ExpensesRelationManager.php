@@ -157,13 +157,15 @@ class ExpensesRelationManager extends RelationManager
             ])
             ->recordActions([
                 EditAction::make()->iconButton()
-                    ->mutateRecordDataUsing(fn (array $data, Expense $record): array => $data + [
+                    // These two first: the record has a split_mode of its own ("weights" even when it is split among
+                    // everybody), and it must not win over what the form should open on.
+                    ->mutateRecordDataUsing(fn (array $data, Expense $record): array => [
                         'split_mode' => $record->shares->isEmpty() ? 'all' : $record->split_mode->value,
                         'split' => SplitEditor::state(
                             $trip->people()->pluck('name', 'id')->all(),
                             Split::parse($record->shares->pluck('weight', 'participant_id')->all()),
                         ),
-                    ])
+                    ] + $data)
                     ->using(fn (Expense $record, array $data): Expense => self::save($record, $data)),
                 DeleteAction::make()->iconButton(),
             ])

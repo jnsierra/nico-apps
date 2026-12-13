@@ -109,6 +109,8 @@ class TripsTest extends TestCase
         // Every form that opens with an amount shows it formatted (the field's mask would misread "12.50").
         $edit = $manager()->mountAction(TestAction::make('edit')->table($museum));
         $this->assertSame('12,50', $edit->get('mountedActions.0.data.amount'));
+        // An expense split among everybody opens as such, so it can be saved again as it is.
+        $this->assertSame('all', $edit->get('mountedActions.0.data.split_mode'));
         $edit->callMountedAction()->assertHasNoActionErrors();
         $this->assertSame('12.50', $museum->fresh()->amount);
 
