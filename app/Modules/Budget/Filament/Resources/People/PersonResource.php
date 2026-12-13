@@ -2,6 +2,7 @@
 
 namespace App\Modules\Budget\Filament\Resources\People;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Budget\Filament\Resources\People\Pages\ManagePeople;
 use App\Modules\Budget\Models\Person;
 use App\Support\Money;
@@ -42,7 +43,7 @@ class PersonResource extends Resource
             TextInput::make('name')->label('Nombre')->required()->maxLength(80)->unique(ignoreRecord: true)
                 ->notIn(['Ambos', 'Todos', 'Compartido'])
                 ->validationMessages(['not_in' => 'Ese nombre ya significa «de todos».']),
-            TextInput::make('monthly_income')->label('Ingreso mensual')->numeric()->required()->minValue(0)->step(0.01)->default(0),
+            MoneyInput::make('monthly_income')->label('Ingreso mensual')->required()->minValue(0)->default(0),
         ]);
     }
 

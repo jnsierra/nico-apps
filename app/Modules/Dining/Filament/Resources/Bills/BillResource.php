@@ -2,6 +2,7 @@
 
 namespace App\Modules\Dining\Filament\Resources\Bills;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\CreateBill;
@@ -67,9 +68,9 @@ class BillResource extends Resource
                                 ? 'Registras la factura ítem por ítem y de quién es cada uno. Lo común (impuestos, servicio, propina) se divide en partes iguales entre los que pagan.'
                                 : 'Todos pagan lo mismo, por cupos. Quien paga otra cosa puede llevar un valor fijo, y el resto se divide entre los demás.')
                             ->columnSpanFull(),
-                        TextInput::make('amount')->label(fn (Get $get): string => self::itemized($get('kind')) ? 'Valor de la factura (sin propina)' : 'Valor de la cuenta')
-                            ->numeric()->required()->minValue(0.01)->step(0.01),
-                        TextInput::make('tip')->label('Propina')->numeric()->minValue(0)->step(0.01)->default(0)
+                        MoneyInput::make('amount')->label(fn (Get $get): string => self::itemized($get('kind')) ? 'Valor de la factura (sin propina)' : 'Valor de la cuenta')
+                            ->required()->minValue(0.01),
+                        MoneyInput::make('tip')->label('Propina')->minValue(0)->default(0)
                             ->helperText('Se suma a la cuenta y se reparte igual. Si la cuenta ya la trae, deja 0.')
                             ->suffixAction(
                                 Action::make('tipTenPercent')->label('10 %')->icon(Heroicon::OutlinedCalculator)
@@ -133,7 +134,7 @@ class BillResource extends Resource
                 ->helperText('Vacío = 1.')
                 ->visible(fn (Get $get): bool => ! $itemized($get) && $mode($get) === 'seats')
                 ->columnSpan(['default' => 2, 'sm' => 1]),
-            TextInput::make('fixed_amount')->label('Valor que pone')->numeric()->minValue(0)->step(0.01)->required()
+            MoneyInput::make('fixed_amount')->label('Valor que pone')->minValue(0)->required()
                 ->helperText('Exactamente eso, propina incluida.')
                 ->visible(fn (Get $get): bool => ! $itemized($get) && $mode($get) === 'fixed')
                 ->columnSpan(['default' => 2, 'sm' => 1]),

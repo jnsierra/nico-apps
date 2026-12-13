@@ -85,6 +85,12 @@ final class Money
         return $cents * $whole + intdiv($cents * $fraction + 500_000, 1_000_000);
     }
 
+    /** "COP" → "$". A currency without a symbol of its own is shown by its code. */
+    public static function symbol(string $currency): string
+    {
+        return self::SYMBOLS[$currency] ?? $currency;
+    }
+
     /** 108755625, "COP" → "$ 1.087.556,25". Cents are shown only when there are any. */
     public static function format(int $cents, string $currency = 'COP'): string
     {

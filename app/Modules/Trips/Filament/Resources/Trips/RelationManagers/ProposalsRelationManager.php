@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Models\Proposal;
@@ -140,7 +141,7 @@ class ProposalsRelationManager extends RelationManager
     {
         return [
             TextInput::make('description')->label('Descripción')->required()->maxLength(120),
-            TextInput::make('amount')->label("Valor ({$trip->base_currency})")->numeric()->required()->minValue(0.01)->step(0.01),
+            MoneyInput::make('amount', $trip->base_currency)->label("Valor ({$trip->base_currency})")->required()->minValue(0.01),
             DatePicker::make('happened_on')->label('Fecha')->required(),
             Select::make('category')->label('Categoría')->options(ExpenseCategory::class)->required(),
             Select::make('from_participant_id')->label('Quién pagó')->options($trip->participants()->pluck('name', 'id'))->required(),

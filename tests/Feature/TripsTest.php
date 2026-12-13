@@ -79,6 +79,48 @@ class TripsTest extends TestCase
         $this->get("/viajes/{$trip->id}/datos")->assertOk();
     }
 
+    // --- Money fields -----------------------------------------------------------------------
+
+    public function test_amounts_are_typed_and_shown_with_thousands_separators(): void
+    {
+        $trip = $this->paipa();
+        $this->login();
+        [$carol, $nelson] = [$this->person($trip, 'Carol'), $this->person($trip, 'Nelson')];
+
+        // The suggested payment opens with its amount formatted, cents included, and is saved exactly.
+        $page = Livewire::test(TripSettlement::class, ['record' => $trip->id])
+            ->mountAction(TestAction::make('registerPayment')->arguments(['from' => $carol->id, 'to' => $nelson->id, 'cents' => 59963125]));
+        $this->assertSame('599.631,25', $page->get('mountedActions.0.data.amount'));
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('599631.25', $trip->payments()->value('amount'));
+
+        // Typed by hand, in the trip's currency and in another one.
+        $manager = fn () => Livewire::test(ExpensesRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class]);
+        $data = ['spent_on' => '2026-12-21', 'category' => ExpenseCategory::Food->value, 'paid_by_id' => $carol->id, 'split_mode' => 'all'];
+
+        $manager()->callAction(TestAction::make('create')->table(), $data + ['description' => 'Cena', 'amount' => '1.250.300', 'currency' => 'COP'])->assertHasNoActionErrors();
+        $manager()->callAction(TestAction::make('create')->table(), $data + ['description' => 'Museo', 'amount' => '12,50', 'currency' => 'EUR', 'exchange_rate' => 4500])->assertHasNoActionErrors();
+        $manager()->callAction(TestAction::make('create')->table(), $data + ['description' => 'Raro', 'amount' => 'mucho', 'currency' => 'COP'])->assertHasActionErrors(['amount']);
+
+        $this->assertSame('1250300.00', Expense::where('description', 'Cena')->value('amount'));
+        $museum = Expense::where('description', 'Museo')->firstOrFail();
+        $this->assertSame(['12.50', '56250.00'], [$museum->amount, $museum->base_amount]);
+
+        // Every form that opens with an amount shows it formatted (the field's mask would misread "12.50").
+        $edit = $manager()->mountAction(TestAction::make('edit')->table($museum));
+        $this->assertSame('12,50', $edit->get('mountedActions.0.data.amount'));
+        $edit->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('12.50', $museum->fresh()->amount);
+
+        $proposal = Proposal::create([
+            'trip_id' => $trip->id, 'participant_id' => $carol->id, 'kind' => 'expense', 'status' => 'pending', 'happened_on' => '2026-12-21',
+            'description' => 'Peaje', 'category' => ExpenseCategory::Transport->value, 'from_participant_id' => $carol->id, 'amount' => '18400.50', 'nonce' => Str::random(20),
+        ]);
+        $approve = Livewire::test(ProposalsRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class])
+            ->mountAction(TestAction::make('approve')->table($proposal));
+        $this->assertSame('18.400,50', $approve->get('mountedActions.0.data.amount'));
+    }
+
     // --- Settlement -------------------------------------------------------------------------
 
     public function test_the_database_gives_the_numbers_of_the_spreadsheet(): void

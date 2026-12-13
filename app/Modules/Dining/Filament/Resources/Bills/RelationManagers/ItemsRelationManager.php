@@ -2,6 +2,7 @@
 
 namespace App\Modules\Dining\Filament\Resources\Bills\RelationManagers;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Item;
 use App\Support\Money;
@@ -50,7 +51,7 @@ class ItemsRelationManager extends RelationManager
     {
         return $schema->columns(['sm' => 2])->components([
             TextInput::make('description')->label('Ítem')->required()->maxLength(255),
-            TextInput::make('amount')->label('Valor')->numeric()->required()->minValue(0.01)->step(0.01),
+            MoneyInput::make('amount')->label('Valor')->required()->minValue(0.01),
             Toggle::make('is_common')->label('Es común (impuesto, servicio…)')
                 ->helperText('Se divide en partes iguales entre los que pagan, sin importar quién consumió qué.')
                 ->live()->columnSpanFull(),

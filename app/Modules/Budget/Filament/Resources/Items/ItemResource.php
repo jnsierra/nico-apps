@@ -2,6 +2,7 @@
 
 namespace App\Modules\Budget\Filament\Resources\Items;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Budget\Enums\ItemKind;
 use App\Modules\Budget\Filament\Resources\Items\Pages\ManageItems;
 use App\Modules\Budget\Filament\Support\OwnerField;
@@ -53,7 +54,7 @@ class ItemResource extends Resource
         return $schema->columns(['sm' => 2])->components([
             TextInput::make('description')->label('Descripción')->required()->maxLength(255)->columnSpanFull(),
             TextInput::make('units')->label('Unidades al mes')->numeric()->required()->minValue(0.01)->maxValue(99999)->step(0.01)->default(1)->live(onBlur: true),
-            TextInput::make('unit_amount')->label('Valor de cada una')->numeric()->required()->minValue(0)->step(0.01)->live(onBlur: true),
+            MoneyInput::make('unit_amount')->label('Valor de cada una')->required()->minValue(0)->live(onBlur: true),
             Text::make(fn (Get $get): string => is_numeric($get('units')) && is_numeric($get('unit_amount'))
                 ? 'Total al mes: '.Money::format(Item::total($get('units'), $get('unit_amount')))
                 : 'Total al mes: unidades × valor.')->columnSpanFull(),

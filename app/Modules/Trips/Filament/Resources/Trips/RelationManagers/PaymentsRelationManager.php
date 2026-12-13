@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Models\Payment;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Money;
@@ -11,7 +12,6 @@ use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
-use Filament\Forms\Components\TextInput;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
@@ -58,7 +58,7 @@ class PaymentsRelationManager extends RelationManager
                 ->different('to_participant_id')
                 ->validationMessages(['different' => 'Quien paga y quien recibe no pueden ser la misma persona.']),
             Select::make('to_participant_id')->label('Quién recibe')->options($participants)->required(),
-            TextInput::make('amount')->label("Valor ({$trip->base_currency})")->numeric()->required()->minValue(0.01)->step(0.01),
+            MoneyInput::make('amount', $trip->base_currency)->label("Valor ({$trip->base_currency})")->required()->minValue(0.01),
         ];
     }
 

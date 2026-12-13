@@ -345,13 +345,63 @@ class DiningTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         // Only the tip changes; nobody touches the diners.
-        Livewire::test(EditBill::class, ['record' => $bill->id])
-            ->fillForm(['tip' => 20000])
-            ->call('save')->assertHasNoFormErrors();
+        $page = Livewire::test(EditBill::class, ['record' => $bill->id]);
+        // The fixed amount reaches its row already formatted: the field's mask would misread "125000.00".
+        $this->assertSame([null, null, null, null, '125.000'], array_column($page->get('data.diners'), 'fixed_amount'));
+        $page->fillForm(['tip' => 20000])->call('save')->assertHasNoFormErrors();
 
         $this->assertSame('20000.00', $bill->fresh()->tip);
         $this->assertSame(['125000.00', '1.00'], [$this->diner($bill, 'Eva')->fixed_amount, $this->diner($bill, 'Eva')->seats]);
         $this->assertSame([null, '2.00'], [$this->diner($bill, 'Ana')->fixed_amount, $this->diner($bill, 'Ana')->seats]);
+    }
+
+    // --- Money fields -----------------------------------------------------------------------
+
+    public function test_amounts_are_typed_and_shown_with_thousands_separators(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $undo = Repeater::fake();
+
+        // Typed the way the field's mask writes it; the 10 % button reads it and answers in kind.
+        $page = Livewire::test(CreateBill::class)
+            ->fillForm(['name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => '1.250.500,50', 'diners' => [['name' => 'Ana', 'pays' => true]]])
+            ->callAction(TestAction::make('tipTenPercent')->schemaComponent('tip'));
+
+        $this->assertSame('125.050,05', $page->get('data.tip'));
+        $page->call('create')->assertHasNoFormErrors();
+        $undo();
+
+        $bill = Bill::firstOrFail();
+        $this->assertSame(['1250500.50', '125050.05'], [$bill->amount, $bill->tip]);
+
+        // An amount from the database opens formatted, and saving it untouched does not change it.
+        $edit = Livewire::test(EditBill::class, ['record' => $bill->id]);
+        $this->assertSame(['1.250.500,50', '125.050,05'], [$edit->get('data.amount'), $edit->get('data.tip')]);
+        $edit->call('save')->assertHasNoFormErrors();
+        $this->assertSame(['1250500.50', '125050.05'], [$bill->fresh()->amount, $bill->fresh()->tip]);
+
+        // A form filled in from code shows the amount formatted too, cents included.
+        $pay = Livewire::test(BillSplitPage::class, ['record' => $bill->id])->mountAction('payRestaurant', ['cents' => 64096875]);
+        $this->assertSame('640.968,75', $pay->get('mountedActions.0.data.amount'));
+        $pay->fillForm(['diner_id' => $bill->diners[0]->id])->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('640968.75', $bill->payments()->value('amount'));
+    }
+
+    public function test_an_amount_that_is_not_a_number_is_refused(): void
+    {
+        $bill = $this->bill();
+        $this->actingAs(User::factory()->create());
+        $pay = fn (mixed $amount) => Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('payRestaurant', ['diner_id' => $bill->diners[0]->id, 'amount' => $amount, 'paid_on' => '2026-12-05']);
+
+        $pay('mucho')->assertHasActionErrors(['amount']);
+        $pay('1.2.3')->assertHasActionErrors(['amount']);
+        $pay('0')->assertHasActionErrors(['amount']);
+        $pay('')->assertHasActionErrors(['amount']);
+        $this->assertSame(0, $bill->payments()->count());
+
+        $pay('50.000')->assertHasNoActionErrors();
+        $this->assertSame('50000.00', $bill->payments()->value('amount'));
     }
 
     // --- Itemized bills ---------------------------------------------------------------------

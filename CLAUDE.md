@@ -65,6 +65,13 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   `navigationGroup` (hoy: «Presupuesto»).
 - **Dinero:** columnas `DECIMAL`, cálculos en **centavos enteros** con `App\Support\Money`. Nunca `float`
   ni `round()` sobre montos. Para mostrar, `Money::format()` (`$ 1.087.556,25`).
+- **Un valor en un formulario del panel es `App\Filament\Support\MoneyInput::make()`**, no un
+  `TextInput` numérico: pone el signo, separa los miles al escribir y entrega al resto del formulario el
+  decimal de siempre. Un campo así siempre debe llegar al navegador ya con formato (lo hace solo al llenar
+  el formulario; hay pruebas): su máscara leería `125000.00` como 12.500.000.
+- Pendiente: las casillas por persona de Viajes (`SplitEditor` y «Editar tabla») siguen siendo números
+  planos. Se leen en grupo (`Split::parse($get('split'))`), así que pasarlas a `MoneyInput` pide cambiar
+  también esas lecturas; no hacerlo a medias.
 - La liquidación no se guarda: se calcula al vuelo con `Settlement` (clase pura, sin BD). Si cambia la regla,
   las pruebas de `SettlementTest` con los números del Excel de Paipa deben seguir pasando. Lo único guardado
   son las líneas ajustadas a mano (`trip_planned_transfers`): acuerdos que no mueven saldos; la plata

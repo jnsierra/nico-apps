@@ -236,6 +236,39 @@ class BudgetTest extends TestCase
         $this->assertSame($this->item('Gimnasio')->id, Expense::where('description', 'Póliza anual')->value('budget_item_id'));
     }
 
+    public function test_amounts_are_typed_and_shown_with_thousands_separators(): void
+    {
+        $this->household();
+        $this->login();
+        $food = Category::where('name', 'Alimentación')->value('id');
+
+        Livewire::test(ManageExpenses::class)
+            ->callAction('create', ['description' => 'Mercado grande', 'amount' => '1.200.000', 'category_id' => $food])->assertHasNoActionErrors();
+        Livewire::test(ManageExpenses::class)
+            ->callAction('create', ['description' => 'Domicilio', 'amount' => '125.000,50', 'category_id' => $food])->assertHasNoActionErrors();
+        Livewire::test(ManageExpenses::class)
+            ->callAction('create', ['description' => 'Raro', 'amount' => 'mucho', 'category_id' => $food])->assertHasActionErrors(['amount']);
+
+        $this->assertSame('1200000.00', Expense::where('description', 'Mercado grande')->value('amount'));
+        $this->assertSame('125000.50', Expense::where('description', 'Domicilio')->value('amount'));
+
+        // Editing opens with the amount formatted; saving it untouched keeps it to the cent.
+        $expense = Expense::where('description', 'Domicilio')->firstOrFail();
+        $edit = Livewire::test(ManageExpenses::class)->filterTable('period', $expense->period)->mountAction(TestAction::make('edit')->table($expense));
+        $this->assertSame('125.000,50', $edit->get('mountedActions.0.data.amount'));
+        $edit->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('125000.50', $expense->fresh()->amount);
+
+        // The live total of a budget line reads the formatted value.
+        Livewire::test(ManageItems::class)
+            ->callAction('create', ['description' => 'Colegio', 'units' => 1, 'unit_amount' => '1.350.000', 'category_id' => $food])->assertHasNoActionErrors();
+        $this->assertSame('1350000.00', $this->item('Colegio')->amount);
+
+        Livewire::test(ManagePeople::class)
+            ->callAction('create', ['name' => 'Tere', 'monthly_income' => '4.500.000'])->assertHasNoActionErrors();
+        $this->assertSame('4500000.00', Person::where('name', 'Tere')->value('monthly_income'));
+    }
+
     public function test_an_expense_needs_its_basics(): void
     {
         $this->household();

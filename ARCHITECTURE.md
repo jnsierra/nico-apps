@@ -70,6 +70,8 @@ app/
   Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
   Providers/Filament/AppPanelProvider.php  el panel, en la raíz del sitio; registra los módulos
   Filament/Support/InitialAvatarProvider.php  avatar sin servicios externos
+  Filament/Support/MoneyInput.php        el campo de dinero de todos los módulos: signo, miles al escribir
+  Filament/Support/MoneyStateCast.php    lo que muestra el campo ("1.087.556,25") ⇄ lo que ve el formulario
   Console/Commands/CreateAdmin.php       app:create-admin
   Models/User.php                        el único usuario (FilamentUser)
 database/
@@ -696,5 +698,10 @@ dibujado en línea en vez del `ui-avatars.com` que Filament usa por defecto.
   cualquier hoja que tenga esas columnas.
 - **Un reparto, un solo algoritmo.** `Allocation::byWeight()` vive en `app/Support/` y lo usan los tres
   módulos; `Settlement::allocate()` solo delega.
+- **Los campos de dinero muestran una cosa y entregan otra.** `MoneyInput` tiene en el navegador el valor
+  como se escribe aquí (`1.087.556,25`, con la máscara `$money` de Alpine que trae Livewire) y
+  `MoneyStateCast` le da al formulario el decimal plano, pasando por centavos enteros. Así las reglas, los
+  campos en vivo y el guardado no cambiaron. Tres dígitos después de un punto son miles
+  (`Money::parseLocal()`), igual que en las páginas públicas.
 - **MariaDB en local**, no MySQL, para igualar al hosting. **Zona horaria `America/Bogota`** (Colombia no
   tiene horario de verano): fechas guardadas en hora local.

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Budget\Filament\Resources\Expenses;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Budget\Enums\ItemKind;
 use App\Modules\Budget\Filament\Resources\Expenses\Pages\ManageExpenses;
 use App\Modules\Budget\Filament\Support\OwnerField;
@@ -80,7 +81,7 @@ class ExpenseResource extends Resource
                 })
                 ->columnSpanFull(),
             TextInput::make('description')->label('Descripción')->required()->maxLength(255)->columnSpanFull(),
-            TextInput::make('amount')->label('Monto')->numeric()->required()->minValue(0.01)->step(0.01),
+            MoneyInput::make('amount')->label('Monto')->required()->minValue(0.01),
             DatePicker::make('spent_on')->label('Fecha')->default(fn () => today())->required(),
             Select::make('period')->label('Mes al que se carga')
                 ->helperText('No siempre es el de la fecha: el mes arranca con la quincena.')

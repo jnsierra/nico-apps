@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips\Pages;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\PaymentsRelationManager;
 use App\Modules\Trips\Filament\Resources\Trips\TripResource;
 use App\Modules\Trips\Filament\Support\SplitEditor;
@@ -180,7 +181,7 @@ class TripSettlement extends Page
             ->schema([
                 Select::make('from_participant_id')->label('Quién entrega la plata')->options($names)->required()
                     ->live()->afterStateUpdated($propose),
-                TextInput::make('amount')->label("Cuánto entrega ({$trip->base_currency})")->numeric()->required()->minValue(0.01)->step(0.01)
+                MoneyInput::make('amount', $trip->base_currency)->label("Cuánto entrega ({$trip->base_currency})")->required()->minValue(0.01)
                     ->live(onBlur: true)->afterStateUpdated($propose)
                     ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $total): void {
                         $given = array_sum(Split::parse($get('split')));
@@ -388,8 +389,8 @@ class TripSettlement extends Page
             ->modalWidth('2xl')
             ->fillForm(['paid_on' => today()->toDateString(), 'split' => SplitEditor::state($names, [])])
             ->schema([
-                TextInput::make('total')->label("Total a recoger ({$trip->base_currency})")->helperText('Opcional.')
-                    ->numeric()->minValue(0)->step(0.01)->live(onBlur: true)
+                MoneyInput::make('total', $trip->base_currency)->label("Total a recoger ({$trip->base_currency})")->helperText('Opcional.')
+                    ->minValue(0)->live(onBlur: true)
                     ->afterStateUpdated(fn (Get $get, Set $set) => $set('split', SplitEditor::state($names, $total($get) ? Split::spreadRest($total($get), [], $weights) : [])))
                     ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $total): void {
                         $given = array_sum(Split::parse($get('split')));

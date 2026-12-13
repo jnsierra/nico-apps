@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\PaymentMethod;
 use App\Modules\Trips\Enums\SplitMode;
@@ -71,7 +72,7 @@ class ExpensesRelationManager extends RelationManager
             TextInput::make('description')->label('Descripción')->required()->maxLength(200)->columnSpanFull(),
             DatePicker::make('spent_on')->label('Fecha')->default(fn () => today())->required(),
             Select::make('category')->label('Categoría')->options(ExpenseCategory::class)->required(),
-            TextInput::make('amount')->label('Valor')->numeric()->required()->minValue(0.01)->step(0.01)->live(onBlur: true),
+            MoneyInput::make('amount', fn (Get $get): string => $get('currency') ?: $trip->base_currency)->label('Valor')->required()->minValue(0.01)->live(onBlur: true),
             Select::make('currency')->label('Moneda')
                 ->options(array_combine(array_keys(Trip::CURRENCIES), array_keys(Trip::CURRENCIES)))
                 ->default($trip->base_currency)->required()->selectablePlaceholder(false)->live(),

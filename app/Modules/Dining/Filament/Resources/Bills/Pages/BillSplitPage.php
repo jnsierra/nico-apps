@@ -2,6 +2,7 @@
 
 namespace App\Modules\Dining\Filament\Resources\Bills\Pages;
 
+use App\Filament\Support\MoneyInput;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Cover;
@@ -188,7 +189,7 @@ class BillSplitPage extends Page
             ])
             ->schema([
                 Select::make('diner_id')->label('Quién pagó')->options(fn (): array => $this->diners())->required(),
-                TextInput::make('amount')->label('Cuánto')->numeric()->required()->minValue(0.01)->step(0.01),
+                MoneyInput::make('amount')->label('Cuánto')->required()->minValue(0.01),
                 DatePicker::make('paid_on')->label('Fecha')->required(),
                 TextInput::make('note')->label('Concepto')->placeholder('Reserva, resto de la cuenta…')->maxLength(255),
             ])
@@ -217,7 +218,7 @@ class BillSplitPage extends Page
                 Select::make('to_diner_id')->label('Quién la recibe')->options(fn (): array => $this->diners())->required()
                     ->different('diner_id')
                     ->validationMessages(['different' => 'Elige a otra persona: nadie se paga a sí mismo.']),
-                TextInput::make('amount')->label('Cuánto')->numeric()->required()->minValue(0.01)->step(0.01),
+                MoneyInput::make('amount')->label('Cuánto')->required()->minValue(0.01),
                 DatePicker::make('paid_on')->label('Fecha')->required(),
                 TextInput::make('note')->label('Concepto')->maxLength(255),
             ])
