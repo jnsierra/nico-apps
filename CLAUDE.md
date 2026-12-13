@@ -20,8 +20,9 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - **Publicado (2026-12-12)** en https://apps.quanticoautodetailing.net (misma cuenta de Hostinger de
   quantico). Se publica con `git push` + `./deploy.sh`; ver [docs/despliegue.md](docs/despliegue.md).
 - **Restaurante y Presupuesto (hechos y publicados, 2026-12-12):**
-  - *Restaurante* (`/cuentas`): una cuenta, sus comensales marcados "paga / no paga", cupos para quien paga
-    y "X cubre un % de la cuenta de Y". También lleva los pagos: quién
+  - *Restaurante* (`/cuentas`): una cuenta de tipo «Americano» (por cupos, o valor fijo por comensal) o
+    «Factura por ítems» (cada ítem con su dueño; lo común, en partes iguales entre los que pagan), sus
+    comensales marcados "paga / no paga" y "X cubre un % de la cuenta de Y", también para quien no paga. También lleva los pagos: quién
     le pagó al restaurante (reserva, resto), quién le devolvió a quién, saldo de cada uno y quién le paga a
     quién.
   - *Presupuesto* (`/presupuesto`): personas con ingreso, categorías, ítems del presupuesto mensual, gastos
@@ -73,6 +74,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   `SplitEditor` (las casillas del formulario).
 - Lo calculado no se guarda en ningún módulo: el reparto de una cuenta es `BillSplit`, sus saldos son
   `BillAccounts` y el resumen de un mes es `MonthReport`, clases puras con pruebas, igual que `Settlement`.
+- Restaurante: una cuenta que no cuadra (valores fijos o ítems que no suman) se guarda y se avisa
+  («Repartido X de Y»); nunca se bloquea el formulario por eso.
 - Restaurante: la plata que se movió siempre es un pago (`dining_payments`; `to_diner_id` nulo = al
   restaurante). No hay marcas de "ya pagó": el saldo sale de los pagos.
 - Presupuesto: el mes de un gasto es su `period` (`2026-06`), no el mes de su fecha (el mes del hogar

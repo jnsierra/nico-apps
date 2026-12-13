@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\CreateBill;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\EditBill;
+use App\Modules\Dining\Filament\Resources\Bills\RelationManagers\ItemsRelationManager;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
 use App\Modules\Dining\Models\Payment;
@@ -129,7 +131,7 @@ class DiningTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction('cover', ['payer_id' => $ana->id, 'diner_id' => $beto->id, 'percent' => 50])
+            ->callAction('cover', ['payer_ids' => [$ana->id], 'diner_id' => $beto->id, 'percent' => 50])
             ->assertHasNoActionErrors()
             ->assertSee('Ana paga el 50 % de la cuenta de Beto')
             ->assertSee(self::money('+ 50 % de la cuenta de Beto · $ 55.000'))
@@ -140,7 +142,7 @@ class DiningTest extends TestCase
 
         // Saving the same pair again replaces the line instead of adding another.
         Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction('cover', ['payer_id' => $ana->id, 'diner_id' => $beto->id, 'percent' => 100])
+            ->callAction('cover', ['payer_ids' => [$ana->id], 'diner_id' => $beto->id, 'percent' => 100])
             ->assertHasNoActionErrors();
 
         $this->assertSame(1, $bill->covers()->count());
@@ -158,34 +160,324 @@ class DiningTest extends TestCase
         [$ana, $beto, $caro, $dani] = $bill->diners->all();
         $bill->covers()->create(['payer_id' => $ana->id, 'diner_id' => $beto->id, 'percent' => 70]);
         $this->actingAs(User::factory()->create());
+        $cover = fn (array $payers, Diner $diner, int $percent) => Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('cover', ['payer_ids' => array_map(fn (Diner $payer): int => $payer->id, $payers), 'diner_id' => $diner->id, 'percent' => $percent]);
 
-        $cover = fn (Diner $payer, Diner $diner, int $percent) => Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction('cover', ['payer_id' => $payer->id, 'diner_id' => $diner->id, 'percent' => $percent]);
-
-        // Nobody covers themselves; whoever does not pay neither covers nor has a part to cover;
-        // and a diner is never covered beyond 100 %.
-        $cover($ana, $ana, 50)->assertHasActionErrors(['diner_id']);
-        $cover($dani, $ana, 50)->assertHasActionErrors(['payer_id']);
-        $cover($ana, $dani, 50)->assertHasActionErrors(['diner_id']);
-        $cover($caro, $beto, 40)->assertHasActionErrors(['percent']);
-        $cover($caro, $beto, 120)->assertHasActionErrors(['percent']);
+        // Nobody covers themselves; whoever does not pay covers nobody; and a diner is never covered beyond 100 %.
+        $cover([$ana], $ana, 50)->assertHasActionErrors(['payer_ids']);
+        $cover([$caro, $ana], $ana, 50)->assertHasActionErrors(['payer_ids']);
+        $cover([$dani], $ana, 50)->assertHasActionErrors(['payer_ids']);
+        $cover([], $ana, 50)->assertHasActionErrors(['payer_ids']);
+        $cover([$caro], $beto, 40)->assertHasActionErrors(['percent']);
+        $cover([$caro], $beto, 120)->assertHasActionErrors(['percent']);
 
         $this->assertSame(1, $bill->covers()->count());
 
-        $cover($caro, $beto, 30)->assertHasNoActionErrors();
+        $cover([$caro], $beto, 30)->assertHasNoActionErrors();
         $this->assertSame(0, $bill->fresh()->split()->rows[$beto->id]['due']);
     }
 
-    public function test_a_cover_stops_counting_when_one_of_the_two_no_longer_pays(): void
+    public function test_a_cover_stops_counting_when_whoever_covers_no_longer_pays(): void
     {
         $bill = $this->bill();
-        [$ana, $beto] = $bill->diners->all();
+        [$ana, $beto, $caro] = $bill->diners->all();
         $bill->covers()->create(['payer_id' => $ana->id, 'diner_id' => $beto->id, 'percent' => 50]);
-        $beto->update(['pays' => false]);
+        $ana->update(['pays' => false]);
         $this->actingAs(User::factory()->create());
 
         $this->get("/cuentas/{$bill->id}")->assertOk()->assertSee('Sin efecto');
-        $this->assertSame(16500000, $bill->fresh()->split()->rows[$ana->id]['due']);
+        $this->assertSame([0, 16500000, 16500000], array_map(fn (Diner $d): int => $bill->fresh()->split()->rows[$d->id]['due'], [$ana, $beto, $caro]));
+    }
+
+    // --- Somebody who does not pay ----------------------------------------------------------
+
+    public function test_the_bill_of_somebody_who_does_not_pay_goes_to_one_several_or_everybody(): void
+    {
+        $bill = $this->bill();
+        [$ana, $beto, $caro, $dani] = $bill->diners->all();
+        $this->actingAs(User::factory()->create());
+        $due = fn (): array => array_values(array_map(fn (array $row): int => $row['due'], $bill->fresh()->split()->rows));
+
+        // Nobody chosen: Dani is everybody's guest, the bill is divided among the three who pay.
+        $this->assertSame([11000000, 11000000, 11000000, 0], $due());
+        $this->get("/cuentas/{$bill->id}")->assertOk()->assertSee('No paga: la cuenta se divide entre los demás.');
+
+        // Ana and Beto pay for Dani, half each: Dani now counts as one more seat ($ 82.500).
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->mountAction('cover', ['diner' => $dani->id])
+            ->assertSchemaStateSet(['diner_id' => $dani->id, 'percent' => 100])
+            ->fillForm(['payer_ids' => [$ana->id, $beto->id]])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $this->assertSame(['50.00', '50.00'], $bill->covers()->pluck('percent')->all());
+        $this->assertSame([12375000, 12375000, 8250000, 0], $due());
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('No paga. Su cuenta la pagan: Ana (50 %), Beto (50 %).')
+            ->assertSee(self::money('+ 50 % de la cuenta de Dani · $ 41.250'));
+
+        // Only Ana, and only 40 %: the rest is everybody's again.
+        $bill->covers()->delete();
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('cover', ['payer_ids' => [$ana->id], 'diner_id' => $dani->id, 'percent' => 40])->assertHasNoActionErrors();
+
+        $this->assertSame([13200000, 9900000, 9900000, 0], $due());
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('No paga. Su cuenta la pagan: Ana (40 %), el resto, todos los que pagan.')
+            ->assertSee(self::money('+ su parte de la cuenta de Dani, que no paga · $ 16.500'));
+
+        // Three share a third each: the percentages add up to the 100 typed.
+        $bill->covers()->delete();
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('cover', ['payer_ids' => [$ana->id, $beto->id, $caro->id], 'diner_id' => $dani->id, 'percent' => 100])->assertHasNoActionErrors();
+
+        $this->assertSame(['33.34', '33.33', '33.33'], $bill->covers()->orderBy('id')->pluck('percent')->all());
+        $this->assertSame(33000000, array_sum($due()));
+    }
+
+    // --- Fixed amounts, editing a diner, a bill that does not add up -------------------------
+
+    /** The real case: $ 705.000 among five, four pay the same and one puts $ 125.000. */
+    private function five(): Bill
+    {
+        $bill = Bill::create(['name' => 'Cumpleaños', 'eaten_on' => '2026-12-10', 'amount' => '705000']);
+        foreach (['Ana', 'Beto', 'Caro', 'Dani', 'Eva'] as $position => $name) {
+            $bill->diners()->create(['name' => $name, 'sort_order' => $position]);
+        }
+
+        return $bill;
+    }
+
+    public function test_a_diner_is_edited_on_the_split_and_can_pay_a_fixed_amount(): void
+    {
+        $bill = $this->five();
+        $eva = $this->diner($bill, 'Eva');
+        $this->actingAs(User::factory()->create());
+
+        $this->get("/cuentas/{$bill->id}")->assertOk()->assertSee('Americano')->assertSee(self::money('1 cupo · $ 141.000'));
+
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->mountAction('editDiner', ['diner' => $eva->id])
+            ->assertSchemaStateSet(['name' => 'Eva', 'pays' => true, 'share_mode' => 'seats'])
+            ->fillForm(['share_mode' => 'fixed'])
+            ->fillForm(['fixed_amount' => 125000])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $this->assertSame('125000.00', $eva->fresh()->fixed_amount);
+        $this->assertSame([14500000, 14500000, 14500000, 14500000, 12500000], array_column($bill->fresh()->split()->rows, 'due'));
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('Valor fijo · $ 125.000'))
+            ->assertSee(self::money('1 cupo · $ 145.000'))
+            ->assertSeeInOrder(['Valor de un cupo', self::money('$ 145.000'), 'Repartido', self::money('$ 705.000 de $ 705.000')])
+            ->assertDontSee('La cuenta no cuadra');
+
+        // Back to seats: the fixed amount is gone, and the form opens on what the diner has.
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->mountAction('editDiner', ['diner' => $eva->id])
+            ->assertSchemaStateSet(['share_mode' => 'fixed', 'fixed_amount' => '125000.00'])
+            ->fillForm(['share_mode' => 'seats'])
+            ->fillForm(['seats' => 0.5, 'name' => 'Evita'])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $this->assertSame([null, '0.50', 'Evita'], [$eva->fresh()->fixed_amount, $eva->fresh()->seats, $eva->fresh()->name]);
+
+        // A diner of another bill is not edited from here.
+        $other = $this->bill()->diners()->firstOrFail();
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction(TestAction::make('editDiner')->arguments(['diner' => $other->id]), ['name' => 'Intruso', 'pays' => true]);
+        $this->assertSame('Ana', $other->fresh()->name);
+    }
+
+    public function test_a_bill_that_does_not_add_up_says_so_and_by_how_much(): void
+    {
+        $bill = $this->five();
+        $bill->diners()->update(['fixed_amount' => '145000']);
+        $eva = $this->diner($bill, 'Eva');
+        $this->actingAs(User::factory()->create());
+
+        $eva->update(['fixed_amount' => '125000']);
+        $this->get("/cuentas/{$bill->id}")->assertOk()->assertDontSee('La cuenta no cuadra')->assertSee(self::money('$ 705.000 de $ 705.000'));
+
+        $eva->update(['fixed_amount' => '120000']);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('La cuenta no cuadra: faltan $ 5.000 por repartir.'))
+            ->assertSee(self::money('$ 700.000 de $ 705.000'))
+            ->assertSee('Ojo: la cuenta no cuadra: faltan $ 5.000 por repartir.');
+
+        $eva->update(['fixed_amount' => '130000']);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('La cuenta no cuadra: sobran $ 5.000.'))
+            ->assertSee(self::money('$ 710.000 de $ 705.000'));
+
+        // What each one owes follows what was handed out, so the restaurant is the one left short.
+        $this->assertSame(71000000, $bill->fresh()->accounts()->total);
+    }
+
+    public function test_a_bill_is_created_with_a_diner_on_a_fixed_amount(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $undo = Repeater::fake();
+
+        Livewire::test(CreateBill::class)
+            ->fillForm([
+                'name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => 300000,
+                'diners' => [
+                    ['name' => 'Ana', 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
+                    ['name' => 'Beto', 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
+                    ['name' => 'Caro', 'pays' => true, 'share_mode' => 'fixed', 'fixed_amount' => 80000],
+                ],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $undo();
+
+        $bill = Bill::firstOrFail();
+        $this->assertSame(BillKind::Even, $bill->kind);
+        $this->assertSame([null, null, '80000.00'], $bill->diners->pluck('fixed_amount')->all());
+        $this->assertSame([11000000, 11000000, 8000000], array_column($bill->split()->rows, 'due'));
+    }
+
+    public function test_saving_the_bills_data_keeps_how_each_diner_pays(): void
+    {
+        $bill = $this->five();
+        $this->diner($bill, 'Eva')->update(['fixed_amount' => '125000']);
+        $this->diner($bill, 'Ana')->update(['seats' => 2]);
+        $this->actingAs(User::factory()->create());
+
+        // Only the tip changes; nobody touches the diners.
+        Livewire::test(EditBill::class, ['record' => $bill->id])
+            ->fillForm(['tip' => 20000])
+            ->call('save')->assertHasNoFormErrors();
+
+        $this->assertSame('20000.00', $bill->fresh()->tip);
+        $this->assertSame(['125000.00', '1.00'], [$this->diner($bill, 'Eva')->fixed_amount, $this->diner($bill, 'Eva')->seats]);
+        $this->assertSame([null, '2.00'], [$this->diner($bill, 'Ana')->fixed_amount, $this->diner($bill, 'Ana')->seats]);
+    }
+
+    // --- Itemized bills ---------------------------------------------------------------------
+
+    /** Invoice of $ 204.000 + $ 30.000 of tip. Ana, Beto and Caro pay; Dani does not. */
+    private function invoice(bool $withItems = true): Bill
+    {
+        $bill = Bill::create(['name' => 'Trattoria', 'kind' => BillKind::Itemized, 'eaten_on' => '2026-12-08', 'amount' => '204000', 'tip' => '30000']);
+        $diners = [];
+        foreach ([['Ana', true], ['Beto', true], ['Caro', true], ['Dani', false]] as $position => [$name, $pays]) {
+            $diners[$name] = $bill->diners()->create(['name' => $name, 'pays' => $pays, 'sort_order' => $position])->id;
+        }
+
+        $lines = [['Pasta', '50000', ['Ana']], ['Pizza', '40000', ['Beto']], ['Risotto', '60000', ['Caro']], ['Entrada', '30000', ['Ana', 'Beto']], ['Impoconsumo', '24000', null]];
+        foreach ($withItems ? $lines : [] as $position => [$description, $amount, $owners]) {
+            $item = $bill->items()->create(['description' => $description, 'amount' => $amount, 'is_common' => $owners === null, 'sort_order' => $position]);
+            $item->diners()->sync(array_map(fn (string $name): int => $diners[$name], $owners ?? []));
+        }
+
+        return $bill;
+    }
+
+    public function test_an_itemized_bill_charges_each_one_their_items_and_an_equal_part_of_what_is_common(): void
+    {
+        $bill = $this->invoice();
+        $this->actingAs(User::factory()->create());
+
+        // Common: 24.000 + 30.000 = 54.000 → 18.000 each of the three who pay.
+        $this->assertSame([8300000, 7300000, 7800000, 0], array_column($bill->split()->rows, 'due'));
+
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Factura por ítems')
+            ->assertSeeInOrder(['Ana', self::money('Sus ítems · $ 65.000'), self::money('Su parte de lo común · $ 18.000'), self::money('$ 83.000')])
+            ->assertSeeInOrder(['Ítems de la factura', 'Entrada', 'Ana, Beto', 'Impoconsumo', 'Común: entre los que pagan', 'Propina'])
+            ->assertSee(self::money('$ 234.000 de $ 234.000'))
+            ->assertDontSee('Valor de un cupo')
+            ->assertDontSee('La cuenta no cuadra')
+            ->assertSee('No paga y no tiene ítems.');
+
+        // The rest works the same: Ana pays the whole invoice and the others owe her.
+        $bill->payments()->create(['diner_id' => $bill->diners[0]->id, 'amount' => '234000', 'paid_on' => '2026-12-08']);
+        $this->assertSame([15100000, -7300000, -7800000, 0], array_column($bill->fresh()->accounts()->rows, 'balance'));
+    }
+
+    public function test_the_items_of_somebody_who_does_not_pay_go_to_everybody_or_to_whoever_is_chosen(): void
+    {
+        $bill = $this->invoice();
+        [$ana, $beto, $caro, $dani] = $bill->diners->all();
+        $bill->update(['amount' => '234000']);
+        $bill->items()->create(['description' => 'Menú infantil', 'amount' => '30000'])->diners()->sync([$dani->id]);
+        $this->actingAs(User::factory()->create());
+
+        // Nobody chosen: $ 10.000 more each.
+        $this->assertSame([9300000, 8300000, 8800000, 0], array_column($bill->fresh()->split()->rows, 'due'));
+        $this->get("/cuentas/{$bill->id}")->assertOk()->assertSee('No paga. Su cuenta la pagan: todos los que pagan.');
+
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('cover', ['payer_ids' => [$caro->id], 'diner_id' => $dani->id, 'percent' => 100])->assertHasNoActionErrors();
+
+        $this->assertSame([8300000, 7300000, 10800000, 0], array_column($bill->fresh()->split()->rows, 'due'));
+    }
+
+    public function test_an_itemized_bill_says_what_is_missing(): void
+    {
+        $bill = $this->invoice(withItems: false);
+        $this->actingAs(User::factory()->create());
+
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee('Todavía no hay ítems: regístralos en «Datos de la cuenta».')
+            ->assertDontSee('La cuenta no cuadra');
+
+        $pasta = $bill->items()->create(['description' => 'Pasta', 'amount' => '50000']);
+        $pasta->diners()->sync([$bill->diners[0]->id]);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('La cuenta no cuadra: faltan $ 154.000 por registrar. Los ítems suman $ 50.000 y la factura dice $ 204.000.'));
+
+        $bill->items()->create(['description' => 'Vino', 'amount' => '154000']);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('La cuenta no cuadra: faltan $ 154.000 por repartir. Hay 1 ítem sin dueño.'))
+            ->assertSee('Sin dueño');
+
+        $bill->items()->create(['description' => 'Postre', 'amount' => '10000', 'is_common' => true]);
+        $this->get("/cuentas/{$bill->id}")->assertOk()
+            ->assertSee(self::money('La cuenta no cuadra: sobran $ 10.000. Los ítems suman $ 214.000 y la factura dice $ 204.000.'));
+    }
+
+    public function test_an_itemized_bill_is_created_and_its_invoice_typed_line_by_line(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $undo = Repeater::fake();
+
+        Livewire::test(CreateBill::class)
+            ->fillForm([
+                'name' => 'Trattoria', 'kind' => 'itemized', 'eaten_on' => '2026-12-08', 'amount' => 90000, 'tip' => 0,
+                'diners' => [['name' => 'Ana', 'pays' => true], ['name' => 'Beto', 'pays' => true]],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors()
+            // Straight to where the invoice is typed in.
+            ->assertRedirect(BillResource::getUrl('edit', ['record' => Bill::firstOrFail()]));
+
+        $undo();
+
+        $bill = Bill::firstOrFail();
+        [$ana, $beto] = $bill->diners->all();
+        $this->assertSame(BillKind::Itemized, $bill->kind);
+        $this->get("/cuentas/{$bill->id}/datos")->assertOk()->assertSee('Ítems de la factura')->assertSee('Cuenta y comensales');
+
+        $items = fn () => Livewire::test(ItemsRelationManager::class, ['ownerRecord' => $bill, 'pageClass' => EditBill::class]);
+
+        $items()->callAction(TestAction::make('create')->table(), ['description' => 'Pasta', 'amount' => 50000, 'diners' => [$ana->id]])->assertHasNoActionErrors();
+        $items()->callAction(TestAction::make('create')->table(), ['description' => 'Entrada', 'amount' => 30000, 'diners' => [$ana->id, $beto->id]])->assertHasNoActionErrors();
+        $items()->callAction(TestAction::make('create')->table(), ['description' => 'Servicio', 'amount' => 10000, 'is_common' => true])->assertHasNoActionErrors();
+        // A line is somebody's or common; and only of somebody at this table.
+        $items()->callAction(TestAction::make('create')->table(), ['description' => 'Vino', 'amount' => 20000, 'diners' => []])->assertHasActionErrors(['diners']);
+        $stranger = $this->bill()->diners()->firstOrFail();
+        $items()->callAction(TestAction::make('create')->table(), ['description' => 'Vino', 'amount' => 20000, 'diners' => [$stranger->id]])->assertHasActionErrors();
+
+        $this->assertSame(['Pasta', 'Entrada', 'Servicio'], $bill->items()->pluck('description')->all());
+        $this->assertSame([1, 2, 3], $bill->items()->pluck('sort_order')->all());
+        $this->assertSame([7000000, 2000000], array_column($bill->fresh()->split()->rows, 'due'));
+
+        $items()->assertSee('Ana, Beto')->assertSee('Común: entre los que pagan');
+
+        // An even bill has no invoice to type.
+        $this->assertFalse(ItemsRelationManager::canViewForRecord($this->bill(), EditBill::class));
     }
 
     // --- Money that moved -------------------------------------------------------------------

@@ -7,6 +7,7 @@ use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Cover;
 use App\Modules\Dining\Models\Diner;
 use App\Modules\Dining\Support\BillSummary;
+use App\Support\Allocation;
 use App\Support\Money;
 use BackedEnum;
 use Closure;
@@ -18,7 +19,9 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * First screen of a bill: what is each diner's part, the money that moved and who still owes whom.
@@ -53,7 +56,7 @@ class BillSplitPage extends Page
 
     public function getSubheading(): ?string
     {
-        return $this->bill()->eaten_on->translatedFormat('j M Y');
+        return $this->bill()->eaten_on->translatedFormat('j M Y').' · '.$this->bill()->kind->getLabel();
     }
 
     private function bill(): Bill
@@ -63,39 +66,53 @@ class BillSplitPage extends Page
 
     protected function getViewData(): array
     {
-        return ['summary' => BillSummary::for($this->bill())];
+        return ['summary' => BillSummary::for($this->bill()), 'itemsUrl' => BillResource::getUrl('edit', ['record' => $this->bill()])];
     }
 
-    /** id => name of the diners who pay: the only ones who can cover or be covered. */
-    private function payers(bool $withSeats = false): array
+    /** id => name of the diners who pay: the only ones who can take over somebody else's part. */
+    private function payers(): array
     {
-        return $this->bill()->diners()->where('pays', true)
-            ->when($withSeats, fn ($query) => $query->where('seats', '>', 0))
-            ->pluck('name', 'id')->all();
+        return $this->bill()->diners()->where('pays', true)->pluck('name', 'id')->all();
     }
 
-    /** "X pays a percentage of Y's part", on top of X's own seats. One line per pair: saving again replaces it. */
+    /**
+     * "X pays a percentage of Y's part", on top of X's own. Y may be somebody who does not pay: then it
+     * says who pays for them. Several payers share the percentage in equal parts. One line per pair:
+     * saving again replaces it.
+     */
     public function coverAction(): Action
     {
+        // Drawn twice: as the button of its card, and small next to somebody who does not pay ("diner").
+        $line = fn (array $arguments): bool => ! empty($arguments['diner']);
+
         return Action::make('cover')
-            ->label('Cubrir la cuenta de otro')
+            ->label(fn (array $arguments): string => $line($arguments) ? 'Quién paga su cuenta' : 'Cubrir la cuenta de otro')
             ->icon(Heroicon::OutlinedGift)
+            ->color(fn (array $arguments): string => $line($arguments) ? 'gray' : 'primary')
+            ->size(fn (array $arguments): string => $line($arguments) ? 'sm' : 'md')
             ->modalHeading('Cubrir la cuenta de otro')
-            ->modalDescription('Quien cubre paga su propio cupo y, además, el porcentaje que indiques de la cuenta de otro comensal.')
+            ->modalDescription('Quien cubre paga lo suyo y, además, el porcentaje que indiques de la cuenta de otro comensal. Si eliges a varios, se lo reparten en partes iguales. Sirve también para decir quién paga lo de alguien que no paga.')
             ->modalSubmitActionLabel('Guardar')
             ->modalWidth('lg')
-            ->fillForm(['percent' => 100])
+            ->fillForm(fn (array $arguments): array => ['diner_id' => $arguments['diner'] ?? null, 'percent' => 100])
             ->schema([
-                Select::make('payer_id')->label('Quién cubre')->options(fn (): array => $this->payers())->required(),
-                Select::make('diner_id')->label('A quién le cubre')->options(fn (): array => $this->payers(withSeats: true))->required()
-                    ->different('payer_id')
-                    ->validationMessages(['different' => 'Nadie se cubre a sí mismo: elige a otro comensal.']),
-                TextInput::make('percent')->label('Qué porcentaje de su cuenta')->suffix('%')
+                Select::make('diner_id')->label('A quién le cubren')->options(fn (): array => $this->diners())->required(),
+                Select::make('payer_ids')->label('Quién o quiénes cubren')->multiple()->options(fn (): array => $this->payers())->required()
+                    ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                        $chosen = array_map('intval', (array) $value);
+
+                        if (in_array((int) $get('diner_id'), $chosen, true)) {
+                            $fail('Nadie se cubre a sí mismo: quita a esa persona de quienes cubren.');
+                        } elseif (array_diff($chosen, array_keys($this->payers()))) {
+                            $fail('Solo puede cubrir alguien de esta cuenta que pague.');
+                        }
+                    }),
+                TextInput::make('percent')->label('Qué porcentaje de su cuenta, entre todos')->suffix('%')
                     ->numeric()->required()->minValue(0.01)->maxValue(100)->step(0.01)
                     ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
                         $others = $this->bill()->covers()
                             ->where('diner_id', (int) $get('diner_id'))
-                            ->where('payer_id', '!=', (int) $get('payer_id'))
+                            ->whereNotIn('payer_id', array_map('intval', (array) $get('payer_ids')))
                             ->get()->sum(fn (Cover $cover): int => Money::scale($cover->percent, 2));
 
                         if (is_numeric($value) && $others + Money::scale($value, 2) > 10000) {
@@ -104,12 +121,46 @@ class BillSplitPage extends Page
                     }),
             ])
             ->action(function (array $data): void {
-                Cover::updateOrCreate(
-                    ['bill_id' => $this->bill()->id, 'payer_id' => $data['payer_id'], 'diner_id' => $data['diner_id']],
-                    ['percent' => $data['percent']],
-                );
+                $payers = array_values(array_unique(array_map('intval', $data['payer_ids'])));
+                // 100 % among three is 33,34 + 33,33 + 33,33: it always adds up to what was typed.
+                $percents = Allocation::byWeight(Money::scale($data['percent'], 2), array_fill_keys($payers, 1), array_flip($payers));
+
+                DB::transaction(function () use ($percents, $data): void {
+                    foreach ($percents as $payerId => $percent) {
+                        Cover::updateOrCreate(
+                            ['bill_id' => $this->bill()->id, 'payer_id' => $payerId, 'diner_id' => $data['diner_id']],
+                            ['percent' => Money::fromCents($percent)],
+                        );
+                    }
+                });
+
                 Notification::make()->title('Guardado')->success()->send();
             });
+    }
+
+    /** One diner, edited in place: whether they pay and how, without leaving the split. */
+    public function editDinerAction(): Action
+    {
+        return Action::make('editDiner')
+            ->label('Editar')
+            ->icon(Heroicon::OutlinedPencil)
+            ->size('sm')
+            ->color('gray')
+            ->modalHeading(fn (array $arguments): string => 'Editar a '.($this->diner($arguments)?->name ?? 'comensal'))
+            ->modalSubmitActionLabel('Guardar')
+            ->modalWidth('lg')
+            ->fillForm(fn (array $arguments): array => $this->diner($arguments)?->only(['name', 'pays', 'seats', 'fixed_amount']) ?? [])
+            ->schema(fn (Schema $schema): Schema => $schema->columns(['default' => 2, 'sm' => 4])
+                ->components(BillResource::dinerFields(fn (): bool => $this->bill()->isItemized())))
+            ->action(function (array $data, array $arguments): void {
+                $this->diner($arguments)?->update(BillResource::dinerData($data));
+            });
+    }
+
+    /** The diner an action is about, only if they are at this table. */
+    private function diner(array $arguments): ?Diner
+    {
+        return $this->bill()->diners()->whereKey($arguments['diner'] ?? null)->first();
     }
 
     public function removeCoverAction(): Action

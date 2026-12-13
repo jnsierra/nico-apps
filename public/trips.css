@@ -124,3 +124,6 @@
 /* Dining: money a diner already put up, under their part of the bill. */
 .trip-moved { font-size: 0.875rem; font-weight: 600; color: var(--trip-accent); }
 .trip-row-side.trip-row-stack { gap: 0.125rem; }
+.trip-row-side.trip-row-stack .trip-row-actions { margin-top: 0.25rem; }
+/* "Repartido $ X de $ Y" is longer than a tile on a phone: let it wrap between amounts. */
+.trip-totals-3 .trip-total dd { white-space: normal; text-wrap: balance; }

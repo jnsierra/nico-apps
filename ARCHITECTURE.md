@@ -45,6 +45,8 @@ app/
       RelationManagers/{Expenses,Payments,Participants,Proposals}RelationManager.php
   Modules/Dining/                        módulo de restaurante (namespace App\Modules\Dining)
     Models/{Bill,Diner,Cover}.php        la cuenta, quién está en la mesa y "X cubre un % de la cuenta de Y"
+    Models/Item.php                      una línea de la factura y de quién es (cuentas por ítems)
+    Enums/BillKind.php                   even («Americano») | itemized («Factura por ítems»)
     Models/Payment.php                   plata que se movió: al restaurante o de un comensal a otro
     Support/BillSplit.php                el cálculo: cuánto le toca a cada comensal (puro, sin BD)
     Support/BillAccounts.php             el cálculo: saldo de cada uno y quién le paga a quién (puro, sin BD)
@@ -52,6 +54,7 @@ app/
     Filament/Resources/Bills/            /cuentas: lista, formulario con los comensales y las dos pestañas
       Pages/BillSplitPage.php            /cuentas/{id}: cuentas de cada uno, pagos, quién le paga a quién
       Pages/{ListBills,CreateBill,EditBill}.php
+      RelationManagers/ItemsRelationManager.php  los ítems de la factura, bajo «Datos de la cuenta»
   Modules/Budget/                        módulo de presupuesto (namespace App\Modules\Budget)
     Models/{Person,Category,Item,Expense}.php  personas con ingreso, categorías, ítems del presupuesto, gastos
     Enums/ItemKind.php                   fijo | variable | provisión
@@ -78,6 +81,7 @@ database/
   migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
+  migrations/2026_12_12_000006_*         tipo de cuenta, valor fijo por comensal, dining_items y de quién es cada ítem
   seeders/PaipaSeeder.php                viaje de ejemplo, solo local (make seed) y base de las pruebas
   seeders/BudgetSeeder.php               presupuesto de un hogar inventado: ídem
 resources/views/trips/
@@ -95,9 +99,9 @@ routes/web.php                           solo las rutas públicas de los módulo
 compose.yaml, Makefile                   entorno local
 tests/Unit/{Money,Settlement,Split}Test.php    aritmética; los números del Excel de Paipa como referencia
 tests/Feature/TripsTest.php              acceso, liquidación desde la BD, formularios del panel, enlace público
-tests/Unit/BillSplitTest.php             reparto de una cuenta: cupos, coberturas, redondeo, suma exacta
+tests/Unit/BillSplitTest.php             reparto: cupos, valor fijo, ítems, quien no paga, coberturas, descuadre
 tests/Unit/BillAccountsTest.php          saldos y pagos sugeridos: abono, resto, devolución, pago de más
-tests/Feature/DiningTest.php             acceso, crear la cuenta con comensales, cubrir, registrar pagos
+tests/Feature/DiningTest.php             acceso, los dos tipos de cuenta, ítems, editar comensal, cubrir, pagos
 tests/Unit/{MonthReport,PasteImport}Test.php   el mes contra el presupuesto; filas pegadas desde Excel
 tests/Feature/BudgetTest.php             acceso, resumen del mes, gastos, presupuesto, importar
 ```
@@ -395,6 +399,7 @@ erDiagram
     string name "restaurante u ocasión"
     date eaten_on
     decimal amount "la cuenta"
+    string kind "even | itemized (BillKind)"
     decimal tip "propina; se suma y se reparte igual"
     text notes "nullable"
   }
@@ -403,6 +408,7 @@ erDiagram
     string name
     bool pays "si no paga, no tiene parte de la cuenta"
     decimal seats "cupos: 1, 2, 0.5…"
+    decimal fixed_amount "nullable; valor fijo en vez de cupos"
     int sort_order
   }
   dining_covers {
@@ -419,6 +425,20 @@ erDiagram
     date paid_on
     string note "nullable; Reserva, resto de la cuenta…"
   }
+  dining_items {
+    bigint bill_id FK
+    string description
+    decimal amount
+    bool is_common "impuesto, servicio: partes iguales entre los que pagan"
+    int sort_order
+  }
+  dining_item_diner {
+    bigint item_id FK
+    bigint diner_id FK "de quién es; varios = partes iguales"
+  }
+  dining_bills ||--o{ dining_items : ""
+  dining_items ||--o{ dining_item_diner : ""
+  dining_diners ||--o{ dining_item_diner : ""
   dining_bills ||--o{ dining_diners : ""
   dining_bills ||--o{ dining_covers : ""
   dining_bills ||--o{ dining_payments : ""
@@ -428,22 +448,36 @@ erDiagram
 
 ### Cálculo del reparto
 
-`BillSplit::compute()` recibe el total (cuenta + propina), los comensales y las coberturas, y devuelve lo que
-pone cada uno. No toca la base de datos y nada de lo que calcula se guarda.
+`BillSplit::compute()` recibe el total (cuenta + propina), los comensales, las coberturas y, si la cuenta es
+por ítems, sus líneas. Devuelve lo que le toca a cada uno. No toca la base de datos y nada se guarda.
+Son tres pasos; solo el primero depende del **tipo de cuenta** (`dining_bills.kind`).
 
-1. **Cupos.** El total se divide entre los cupos de **los que pagan** (`Allocation::byWeight`). Quien no
-   paga no tiene parte: lo que consumió queda repartido entre los cupos de los demás, y sus cupos no
-   cuentan. Pagar por alguien completo es tener 2 cupos.
-2. **Coberturas.** "X paga el P % de la cuenta de Y" mueve ese porcentaje de la parte de Y a X, encima del
-   cupo de X. Se leen siempre contra la parte por cupos de Y, no encadenadas: si A cubre a B y B cubre a C,
-   B sigue pagando lo de C. Entre varios pueden cubrir a uno hasta el 100 % (queda en $ 0).
-3. **Lo que no aplica se ignora**, no se borra: una cobertura donde alguno de los dos ya no paga aparece
-   como «Sin efecto» y vuelve a contar si se le vuelve a marcar «Paga».
-4. **Redondeo.** Una cuenta en pesos enteros se reparte en pesos enteros (nadie paga centavos en la mesa);
-   el peso que no se puede dividir va al mayor residuo. La suma de lo que pone cada uno es siempre el total.
+1. **La parte de cada comensal.**
+   - **Americano** (`even`): cada uno paga por **cupos** o un **valor fijo** (`fixed_amount`, propina
+     incluida). Lo que se reparte por cupos es `total − suma de valores fijos`, con `Allocation::byWeight`.
+     Ej.: $ 705.000, uno con valor fijo $ 125.000 y cuatro cupos → $ 145.000 cada cupo.
+   - **Factura por ítems** (`itemized`): la suma de sus ítems. Un ítem de varios se divide en partes
+     iguales. Los ítems «comunes» (impuesto, servicio) y la propina se dividen en **partes iguales entre
+     los que pagan**. Cupos y valores fijos no aplican.
+2. **Los que no pagan.** Su parte la paga quien se haya elegido (una cobertura que apunta a ellos; uno o
+   varios, con porcentajes) y lo que nadie tomó, **todos los que pagan** (Americano: por cupos, sin tocar
+   a los de valor fijo; por ítems: partes iguales). En Americano, un invitado por el que nadie en
+   particular paga no tiene parte: la cuenta se divide entre los demás, como siempre. En cuanto alguien
+   paga por él, cuenta con su cupo o su valor.
+3. **Coberturas entre los que pagan.** "X paga el P % de la cuenta de Y" mueve ese porcentaje de la parte
+   de Y (la del paso 1) a X. No se encadenan: si A cubre a B y B cubre a C, B sigue pagando lo de C.
 
-Ejemplo (`DiningTest`): $ 330.000 entre Ana, Beto y Caro (1 cupo cada uno) y Dani invitado → $ 110.000 cada
-uno; si Ana cubre el 50 % de Beto: Ana $ 165.000, Beto $ 55.000, Caro $ 110.000.
+- **Si no cuadra, se dice; no se bloquea.** `unassigned` = total − lo repartido: positivo falta, negativo
+  sobra. Pasa cuando los valores fijos no suman la cuenta y nadie paga por cupos, o cuando los ítems no
+  suman la factura o alguno no tiene dueño. La pantalla muestra «Repartido X de Y» y el motivo. Los saldos
+  se calculan con lo realmente repartido, así el descuadre se ve en un solo sitio.
+- **Lo que no aplica se ignora**, no se borra: una cobertura cuyo pagador ya no paga aparece «Sin efecto».
+- **Redondeo.** Si nada en la cuenta tiene centavos, se reparte en pesos enteros; el peso que no se puede
+  dividir va al mayor residuo.
+
+Ejemplos con prueba (`BillSplitTest`, `DiningTest`): $ 330.000 entre Ana, Beto y Caro y Dani invitado →
+$ 110.000 cada uno; si Ana y Beto pagan lo de Dani por mitades, Dani cuenta como un cupo más ($ 82.500):
+Ana y Beto $ 123.750, Caro $ 82.500.
 
 ### Pagos y saldos
 
@@ -475,12 +509,17 @@ primero sus pagos.
 
 ### Pantallas
 
-- **Crear / Datos de la cuenta**: valor, propina (el botón de la casilla pone el 10 %) y los comensales en
-  una lista: nombre, «Paga» y cupos (solo si paga). Al guardar abre el reparto.
+- **Crear / Datos de la cuenta**: tipo de cuenta, valor, propina (el botón de la casilla pone el 10 %) y
+  los comensales: nombre, «Paga» y, en Americano, «Cómo paga» (por cupos o valor fijo). Una cuenta
+  Americano abre el reparto al guardar. Una por ítems abre «Ítems de la factura» (primera pestaña de
+  «Datos de la cuenta»): descripción, valor, de quién es (uno o varios) o «común».
 - **Reparto** (`BillSplitPage`):
-  - totales: a repartir, valor de un cupo, pagado al restaurante y lo que falta pagarle;
-  - **Cuentas de cada uno**: lo que le toca y de dónde sale (su cupo, lo que cubre, lo que le cubren), lo
-    que ya puso y su saldo («Debe», «Le deben», «A paz y salvo»);
+  - totales: a repartir, valor de un cupo, «Repartido X de Y» (en rojo y con aviso si no cuadra), pagado
+    al restaurante y lo que falta pagarle;
+  - **Cuentas de cada uno**: lo que le toca y de dónde sale (su cupo, su valor fijo o sus ítems y lo
+    común; lo que cubre, lo que le cubren), lo que ya puso y su saldo («Debe», «Le deben», «A paz y
+    salvo»). Cada fila tiene «Editar» (nombre, si paga y cómo) y, si no paga, «Quién paga su cuenta»;
+  - en una cuenta por ítems, la factura con el dueño de cada línea;
   - **Pagos**: la lista de movimientos con «Quitar», y los botones «Pago al restaurante» (propone lo que
     falta) y «Pago entre comensales»;
   - **Quién le paga a quién**: cada línea con «Registrar pago», que abre el formulario ya lleno;
@@ -646,9 +685,11 @@ dibujado en línea en vez del `ui-avatars.com` que Filament usa por defecto.
   app completa con líneas automáticas en vez de rechazar el ajuste.
 - **Participantes sin cuenta + enlace de solo lectura.** Que cada uno registre sus gastos pediría registro,
   invitaciones y permisos; hoy uno solo lleva las cuentas y los demás solo necesitan ver cuánto deben.
-- **Restaurante: quien no paga no tiene parte.** La cuenta se divide entre los cupos de los que pagan, y
-  cubrir a alguien en particular es una cobertura o un cupo más. La alternativa (cada comensal con su parte
-  y alguien obligado a cubrirla) pedía más datos para llegar al mismo número en el caso común.
+- **Restaurante: un invitado solo tiene parte cuando alguien en particular paga por él** (o cuando la
+  cuenta es por ítems). Sin eso, la cuenta se divide entre los que pagan: el caso común no pide ningún dato
+  de más. Quién paga por quién es siempre una cobertura, sea el otro invitado o no.
+- **Restaurante: una cuenta que no cuadra se guarda y se avisa.** En la mesa los valores se van escribiendo
+  de a uno; bloquear hasta que sumen obligaría a hacer la cuenta por fuera, que es justo lo que la app evita.
 - **Presupuesto: un solo presupuesto y el mes como etiqueta**, igual que el Excel que reemplaza. Un
   presupuesto por mes y un día de corte configurable quedaron por fuera hasta que hagan falta.
 - **Importar pegando**, no subiendo el `.xlsx`: sin librerías, sin archivos en el servidor, y sirve para

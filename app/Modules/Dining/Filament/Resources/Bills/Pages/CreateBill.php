@@ -11,9 +11,9 @@ class CreateBill extends CreateRecord
 
     protected static bool $canCreateAnother = false;
 
-    /** Straight to the answer: who pays how much. */
+    /** Straight to the answer, who pays how much; or to where the invoice is typed in, line by line. */
     protected function getRedirectUrl(): string
     {
-        return BillResource::getUrl('split', ['record' => $this->getRecord()]);
+        return BillResource::getUrl($this->getRecord()->isItemized() ? 'edit' : 'split', ['record' => $this->getRecord()]);
     }
 }

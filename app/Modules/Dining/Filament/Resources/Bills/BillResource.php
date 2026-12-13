@@ -2,22 +2,27 @@
 
 namespace App\Modules\Dining\Filament\Resources\Bills;
 
+use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\CreateBill;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\EditBill;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\ListBills;
+use App\Modules\Dining\Filament\Resources\Bills\RelationManagers\ItemsRelationManager;
 use App\Modules\Dining\Models\Bill;
 use App\Support\Money;
 use BackedEnum;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Pages\Enums\SubNavigationPosition;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -56,7 +61,14 @@ class BillResource extends Resource
                     ->schema([
                         TextInput::make('name')->label('Restaurante u ocasión')->required()->maxLength(120),
                         DatePicker::make('eaten_on')->label('Fecha')->default(fn () => today())->required(),
-                        TextInput::make('amount')->label('Valor de la cuenta')->numeric()->required()->minValue(0.01)->step(0.01),
+                        Select::make('kind')->label('Tipo de cuenta')
+                            ->options(BillKind::class)->default(BillKind::Even->value)->required()->selectablePlaceholder(false)->live()
+                            ->helperText(fn (Get $get): string => self::itemized($get('kind'))
+                                ? 'Registras la factura ítem por ítem y de quién es cada uno. Lo común (impuestos, servicio, propina) se divide en partes iguales entre los que pagan.'
+                                : 'Todos pagan lo mismo, por cupos. Quien paga otra cosa puede llevar un valor fijo, y el resto se divide entre los demás.')
+                            ->columnSpanFull(),
+                        TextInput::make('amount')->label(fn (Get $get): string => self::itemized($get('kind')) ? 'Valor de la factura (sin propina)' : 'Valor de la cuenta')
+                            ->numeric()->required()->minValue(0.01)->step(0.01),
                         TextInput::make('tip')->label('Propina')->numeric()->minValue(0)->step(0.01)->default(0)
                             ->helperText('Se suma a la cuenta y se reparte igual. Si la cuenta ya la trae, deja 0.')
                             ->suffixAction(
@@ -71,21 +83,17 @@ class BillResource extends Resource
                         Textarea::make('notes')->label('Notas')->rows(2)->maxLength(2000)->columnSpanFull(),
                     ]),
                 Section::make('Comensales')
-                    ->description('Marca quién paga. La cuenta se divide entre los cupos de los que pagan: 1 = lo suyo, 2 = paga por dos, 0,5 = medio cupo. Quien no paga queda invitado por todos.')
+                    ->description(fn (Get $get): string => self::itemized($get('kind'))
+                        ? 'Marca quién paga. Lo de quien no paga lo cubren todos los demás, o quien elijas después en el reparto. Los ítems se registran al guardar.'
+                        : 'Marca quién paga y cómo: por cupos (1 = lo suyo, 2 = paga por dos, 0,5 = medio cupo) o un valor fijo. Lo de quien no paga lo cubren todos los demás, o quien elijas después en el reparto.')
                     ->schema([
                         Repeater::make('diners')
                             ->hiddenLabel()
                             ->relationship()
                             ->orderColumn('sort_order')
                             ->columns(['default' => 2, 'sm' => 4])
-                            ->schema([
-                                TextInput::make('name')->label('Nombre')->required()->maxLength(80)->columnSpan(2),
-                                Toggle::make('pays')->label('Paga')->default(true)->inline(false)->live(),
-                                TextInput::make('seats')->label('Cupos')->numeric()->minValue(0)->maxValue(99)->step(0.01)->default(1)
-                                    ->required(fn (Get $get): bool => (bool) $get('pays'))
-                                    ->visible(fn (Get $get): bool => (bool) $get('pays')),
-                            ])
-                            // A guest keeps no seats: turning "Paga" back on starts again from 1.
+                            ->schema(self::dinerFields(fn (Get $get): bool => self::itemized($get('../../kind'))))
+                            // A field that is not shown sends nothing: dinerData() says what that means.
                             ->mutateRelationshipDataBeforeCreateUsing(fn (array $data): array => self::dinerData($data))
                             ->mutateRelationshipDataBeforeSaveUsing(fn (array $data): array => self::dinerData($data))
                             ->itemLabel(fn (array $state): ?string => $state['name'] ?? null)
@@ -96,11 +104,48 @@ class BillResource extends Resource
             ]);
     }
 
-    private static function dinerData(array $data): array
+    private static function itemized(mixed $kind): bool
     {
-        if (empty($data['pays']) || ! is_numeric($data['seats'] ?? null)) {
-            $data['seats'] = 1;
-        }
+        return ($kind instanceof BillKind ? $kind : BillKind::tryFrom((string) $kind)) === BillKind::Itemized;
+    }
+
+    /**
+     * The fields of one diner: in the list of the bill's form and in "Editar" on the split page.
+     * How they pay is one of two fields, by seats or a fixed amount; an itemized bill has neither.
+     *
+     * @param  Closure(Get): bool  $itemized  whether the bill being edited is itemized
+     * @return list<Component>
+     */
+    public static function dinerFields(Closure $itemized): array
+    {
+        $mode = fn (Get $get): string => $get('share_mode') === 'fixed' ? 'fixed' : 'seats';
+
+        return [
+            TextInput::make('name')->label('Nombre')->required()->maxLength(80)->columnSpan(2),
+            Toggle::make('pays')->label('Paga')->default(true)->inline(false),
+            Select::make('share_mode')->label('Cómo paga')
+                ->options(['seats' => 'Por cupos', 'fixed' => 'Valor fijo'])
+                ->default('seats')->selectablePlaceholder(false)->live()->dehydrated(false)
+                // Not a column: it is "fixed" when the diner has a fixed amount.
+                ->afterStateHydrated(fn (Select $component, Get $get) => $component->state(filled($get('fixed_amount')) ? 'fixed' : 'seats'))
+                ->hidden($itemized),
+            TextInput::make('seats')->label('Cupos')->numeric()->minValue(0)->maxValue(99)->step(0.01)->default(1)
+                ->helperText('Vacío = 1.')
+                ->visible(fn (Get $get): bool => ! $itemized($get) && $mode($get) === 'seats')
+                ->columnSpan(['default' => 2, 'sm' => 1]),
+            TextInput::make('fixed_amount')->label('Valor que pone')->numeric()->minValue(0)->step(0.01)->required()
+                ->helperText('Exactamente eso, propina incluida.')
+                ->visible(fn (Get $get): bool => ! $itemized($get) && $mode($get) === 'fixed')
+                ->columnSpan(['default' => 2, 'sm' => 1]),
+        ];
+    }
+
+    /** What a diner's form means once saved: by seats there is no fixed amount, and the other way round. */
+    public static function dinerData(array $data): array
+    {
+        $data['fixed_amount'] = is_numeric($data['fixed_amount'] ?? null) ? $data['fixed_amount'] : null;
+        $data['seats'] = $data['fixed_amount'] === null && is_numeric($data['seats'] ?? null) ? $data['seats'] : 1;
+        unset($data['share_mode']);
 
         return $data;
     }
@@ -111,7 +156,7 @@ class BillResource extends Resource
             ->defaultSort('eaten_on', 'desc')
             ->columns([
                 TextColumn::make('name')->label('Cuenta')->weight('medium')->searchable()
-                    ->description(fn (Bill $record): string => $record->eaten_on->translatedFormat('j M Y')),
+                    ->description(fn (Bill $record): string => $record->eaten_on->translatedFormat('j M Y').' · '.$record->kind->getLabel()),
                 TextColumn::make('diners_count')->label('Comensales')->counts('diners'),
                 TextColumn::make('total')->label('Total')->alignEnd()
                     ->state(fn (Bill $record): string => Money::format($record->totalCents())),
@@ -119,6 +164,11 @@ class BillResource extends Resource
             ->recordUrl(fn (Bill $record): string => self::getUrl('split', ['record' => $record]))
             ->emptyStateHeading('Todavía no hay cuentas')
             ->emptyStateDescription('Crea una con el valor y los comensales; el reparto se calcula solo.');
+    }
+
+    public static function getRelations(): array
+    {
+        return [ItemsRelationManager::class];
     }
 
     /** The two tabs of a bill: who pays how much, and the place where it is typed in. */

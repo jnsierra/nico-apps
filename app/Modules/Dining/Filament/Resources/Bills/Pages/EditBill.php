@@ -8,6 +8,7 @@ use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Resources\Pages\Enums\ContentTabPosition;
 use Filament\Support\Icons\Heroicon;
 
 /** Where a bill is typed in: its value, the tip and who is at the table. */
@@ -18,6 +19,31 @@ class EditBill extends EditRecord
     protected static ?string $navigationLabel = 'Datos de la cuenta';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedPencilSquare;
+
+    /** An itemized bill opens on its invoice lines: that is what gets typed, the rest rarely changes. */
+    public function mount(int|string $record): void
+    {
+        parent::mount($record);
+
+        if ($this->getRecord()->isItemized()) {
+            $this->activeRelationManager ??= '0';
+        }
+    }
+
+    public function hasCombinedRelationManagerTabsWithContent(): bool
+    {
+        return $this->getRecord()->isItemized();
+    }
+
+    public function getContentTabLabel(): ?string
+    {
+        return 'Cuenta y comensales';
+    }
+
+    public function getContentTabPosition(): ?ContentTabPosition
+    {
+        return ContentTabPosition::After;
+    }
 
     public function getTitle(): string
     {

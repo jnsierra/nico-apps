@@ -38,6 +38,13 @@
                                 <span class="trip-muted">Le toca</span>
                                 <span class="trip-amount">{{ $row['due'] }}</span>
                                 <span @class(['trip-tag', 'trip-tag-no' => $row['balance_cents'] < 0, 'trip-tag-wait' => $row['balance_cents'] > 0])>{{ $row['balance'] }}</span>
+                                <span class="trip-row-actions">
+                                    {{ ($this->editDinerAction)(['diner' => $row['id']]) }}
+                                    {{-- Rendered straight in Blade, an action ignores its own visible(): check here. --}}
+                                    @if (! $row['pays'] && $summary->ready)
+                                        {{ ($this->coverAction)(['diner' => $row['id']]) }}
+                                    @endif
+                                </span>
                             </div>
                         </li>
                     @endforeach
@@ -46,6 +53,32 @@
                 <p class="trip-empty">Sin comensales todavía.</p>
             @endif
         </section>
+
+        @if ($summary->bill->isItemized())
+            <section class="trip-card">
+                <h2>Ítems de la factura</h2>
+                @if ($summary->items)
+                    <ul class="trip-rows">
+                        @foreach ($summary->items as $item)
+                            <li class="trip-row">
+                                <div class="trip-row-main trip-row-stack">
+                                    <strong>{{ $item['description'] }}</strong>
+                                    <span @class(['trip-muted' => ! $item['orphan'], 'trip-minus' => $item['orphan']])>{{ $item['owners'] }}</span>
+                                </div>
+                                <div class="trip-row-side">
+                                    <span class="trip-amount">{{ $item['amount'] }}</span>
+                                </div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @else
+                    <p class="trip-empty">Todavía no hay ítems.</p>
+                @endif
+                <div class="trip-link-actions trip-card-foot">
+                    <a class="trip-text-link" href="{{ $itemsUrl }}">Agregar o cambiar ítems</a>
+                </div>
+            </section>
+        @endif
 
         @if ($summary->rows)
             <section class="trip-card">
@@ -114,7 +147,7 @@
 
         <section class="trip-card">
             <h2>Quién cubre a quién</h2>
-            <p class="trip-muted">Para cuando alguien paga su cupo y, además, toda o parte de la cuenta de otro (por ejemplo, el 50 %).</p>
+            <p class="trip-muted">Para cuando alguien paga lo suyo y, además, toda o parte de la cuenta de otro (por ejemplo, el 50 %), o para decir quién paga lo de alguien que no paga. Uno o varios.</p>
             @if ($summary->covers)
                 <ul class="trip-rows">
                     @foreach ($summary->covers as $cover)
@@ -122,7 +155,7 @@
                             <div class="trip-row-main">
                                 <span>{{ $cover['text'] }}</span>
                                 @if (! $cover['active'])
-                                    <span class="trip-tag trip-tag-wait">Sin efecto: uno de los dos no paga</span>
+                                    <span class="trip-tag trip-tag-wait">Sin efecto</span>
                                 @endif
                             </div>
                             <div class="trip-row-side">

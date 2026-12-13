@@ -16,6 +16,7 @@ final class BillSummary
      * @param  list<array{id: int, text: string, amount: ?string, active: bool}>  $covers
      * @param  list<array{id: int, text: string, about: string, amount: string}>  $payments
      * @param  list<array{from_id: int, to_id: int, from: string, to: string, cents: int, amount: string}>  $transfers  to_id 0 = the restaurant
+     * @param  list<array{description: string, owners: string, amount: string, orphan: bool}>  $items  the invoice, on an itemized bill
      * @param  list<string>  $warnings
      * @param  int  $left  cents the restaurant is still owed
      */
@@ -26,6 +27,7 @@ final class BillSummary
         public readonly array $covers,
         public readonly array $payments,
         public readonly array $transfers,
+        public readonly array $items,
         public readonly array $warnings,
         public readonly bool $ready,
         public readonly int $left,
@@ -34,7 +36,8 @@ final class BillSummary
 
     public static function for(Bill $bill): self
     {
-        $bill->load(['diners', 'covers', 'payments']);
+        $bill->load(['diners', 'covers', 'payments', 'items.diners']);
+        $itemized = $bill->isItemized();
         $split = $bill->split();
         $accounts = $bill->accounts($split);
         $names = $bill->diners->pluck('name', 'id')->all() + [BillAccounts::RESTAURANT => 'el restaurante'];
@@ -42,25 +45,50 @@ final class BillSummary
         $percent = fn (int $hundredths): string => Money::formatWeight($hundredths).' %';
         $hasPayments = $bill->payments->isNotEmpty();
 
-        $rows = $bill->diners->map(function (Diner $diner) use ($split, $accounts, $names, $money, $percent): array {
+        $rows = $bill->diners->map(function (Diner $diner) use ($split, $accounts, $names, $money, $percent, $itemized): array {
             $row = $split->rows[$diner->id];
             $account = $accounts->rows[$diner->id];
             $detail = [];
 
-            if (! $diner->pays) {
-                $detail[] = 'No paga: su parte se reparte entre los cupos de los demás.';
+            // Where their own part comes from.
+            if ($itemized) {
+                if ($row['items'] > 0) {
+                    $detail[] = 'Sus ítems · '.$money($row['items']);
+                }
+                if ($row['common'] > 0) {
+                    $detail[] = 'Su parte de lo común · '.$money($row['common']);
+                }
+                if ($row['own'] === 0) {
+                    $detail[] = $diner->pays ? 'Sin ítems todavía' : 'No paga y no tiene ítems.';
+                }
+            } elseif ($row['fixed']) {
+                $detail[] = 'Valor fijo · '.$money($row['own']);
             } elseif ($row['seats'] > 0) {
                 $seats = Money::formatWeight($row['seats']);
                 $detail[] = ($seats === '1' ? '1 cupo' : "{$seats} cupos").' · '.$money($row['own']);
-            } else {
+            } elseif ($diner->pays) {
                 $detail[] = 'Sin cupo propio';
+            } else {
+                $detail[] = 'No paga: la cuenta se divide entre los demás.';
             }
 
-            foreach ($row['gives'] as $line) {
-                $detail[] = '+ '.$percent($line['percent']).' de la cuenta de '.$names[$line['diner']].' · '.$money($line['cents']);
-            }
-            foreach ($row['gets'] as $line) {
-                $detail[] = '− '.$names[$line['payer']].' le cubre el '.$percent($line['percent']).' · '.$money($line['cents']);
+            if ($diner->pays) {
+                foreach ($row['gives'] as $line) {
+                    $detail[] = $line['percent'] === null
+                        ? '+ su parte de la cuenta de '.$names[$line['diner']].', que no paga · '.$money($line['cents'])
+                        : '+ '.$percent($line['percent']).' de la cuenta de '.$names[$line['diner']].' · '.$money($line['cents']);
+                }
+                foreach ($row['gets'] as $line) {
+                    $detail[] = '− '.$names[$line['payer']].' le cubre el '.$percent($line['percent']).' · '.$money($line['cents']);
+                }
+            } elseif ($row['own'] > 0) {
+                // Who pays for somebody who does not: the chosen ones, and everybody for the rest.
+                $who = array_map(fn (array $line): string => $line['payer'] === BillSplit::EVERYBODY
+                    ? ($row['gets'] === [$line] ? 'todos los que pagan' : 'el resto, todos los que pagan')
+                    : $names[$line['payer']].' ('.$percent($line['percent']).')', $row['gets']);
+                $detail[] = $who === []
+                    ? 'No paga, y nadie paga por su cuenta todavía.'
+                    : 'No paga. Su cuenta la pagan: '.implode(', ', $who).'.';
             }
 
             $moved = array_values(array_filter([
@@ -112,19 +140,55 @@ final class BillSummary
         if ($tip > 0) {
             $totals[] = ['label' => 'De eso, propina', 'value' => $money($tip), 'tone' => null];
         }
-        $totals[] = ['label' => 'Valor de un cupo', 'value' => $split->perSeat() === null ? '—' : $money($split->perSeat()), 'tone' => null];
+        if (! $itemized) {
+            $totals[] = ['label' => 'Valor de un cupo', 'value' => $split->perSeat() === null ? '—' : $money($split->perSeat()), 'tone' => null];
+        }
+        $totals[] = ['label' => 'Repartido', 'value' => $money($split->assigned()).' de '.$money($split->total), 'tone' => $split->unassigned === 0 ? 'plus' : 'minus'];
         $totals[] = ['label' => 'Pagado al restaurante', 'value' => $money($accounts->paid), 'tone' => null];
         $restaurantLeft = $split->total - $accounts->paid;
         $totals[] = $restaurantLeft < 0
             ? ['label' => 'Pagado de más al restaurante', 'value' => $money(-$restaurantLeft), 'tone' => 'minus']
             : ['label' => 'Falta pagarle al restaurante', 'value' => $money($restaurantLeft), 'tone' => $restaurantLeft === 0 ? 'plus' : null];
 
-        $ready = $bill->diners->isNotEmpty() && $split->unassigned === 0;
+        $hasPayers = $bill->diners->contains('pays', true);
+        $ready = $hasPayers;
+        $orphans = $itemized ? $bill->items->filter(fn ($item): bool => ! $item->is_common && $item->diners->isEmpty())->count() : 0;
+        $registered = $itemized ? Money::toCents($bill->tip) + $bill->items->sum(fn ($item): int => Money::toCents($item->amount)) : 0;
+
+        // A bill that does not add up is said, not refused: which way it is off, and the likely reason.
+        $mismatch = match (true) {
+            ! $hasPayers || $split->unassigned === 0 => null,
+            $itemized && $registered < $split->total => 'La cuenta no cuadra: faltan '.$money($split->total - $registered).' por registrar. Los ítems suman '
+                .$money($registered - Money::toCents($bill->tip)).' y la factura dice '.$money(Money::toCents($bill->amount)).'.',
+            $itemized && $registered > $split->total => 'La cuenta no cuadra: sobran '.$money($registered - $split->total).'. Los ítems suman '
+                .$money($registered - Money::toCents($bill->tip)).' y la factura dice '.$money(Money::toCents($bill->amount)).'.',
+            $itemized => 'La cuenta no cuadra: faltan '.$money($split->unassigned).' por repartir.'
+                .($orphans ? ' Hay '.($orphans === 1 ? '1 ítem sin dueño' : "{$orphans} ítems sin dueño").'.' : ''),
+            $split->unassigned > 0 => 'La cuenta no cuadra: faltan '.$money($split->unassigned).' por repartir. Los valores fijos suman menos que la cuenta y nadie paga por cupos.',
+            default => 'La cuenta no cuadra: sobran '.$money(-$split->unassigned).'. Los valores fijos suman más que la cuenta.',
+        };
+
         $warnings = array_values(array_filter([
             $bill->diners->isEmpty() ? 'Agrega los comensales en «Datos de la cuenta».' : null,
-            $bill->diners->isNotEmpty() && $split->unassigned > 0 ? 'Nadie paga todavía: marca al menos un comensal con «Paga» y un cupo.' : null,
+            $bill->diners->isNotEmpty() && ! $hasPayers ? 'Nadie paga todavía: marca al menos un comensal con «Paga».' : null,
+            $itemized && $bill->items->isEmpty() && $hasPayers ? 'Todavía no hay ítems: regístralos en «Datos de la cuenta».' : null,
+            $itemized && $bill->items->isEmpty() ? null : $mismatch,
             $restaurantLeft < 0 ? 'Los pagos al restaurante suman '.$money(-$restaurantLeft).' más que la cuenta. Revisa los pagos, o sube el valor o la propina si de verdad se pagó eso.' : null,
         ]));
+
+        $items = $itemized ? $bill->items->map(fn ($item): array => [
+            'description' => $item->description,
+            'owners' => match (true) {
+                $item->is_common => 'Común: entre los que pagan',
+                $item->diners->isEmpty() => 'Sin dueño',
+                default => $item->diners->sortBy('sort_order')->pluck('name')->join(', '),
+            },
+            'amount' => $money(Money::toCents($item->amount)),
+            'orphan' => ! $item->is_common && $item->diners->isEmpty(),
+        ])->all() : [];
+        if ($itemized && $tip > 0) {
+            $items[] = ['description' => 'Propina', 'owners' => 'Común: entre los que pagan', 'amount' => $money($tip), 'orphan' => false];
+        }
 
         $lines = [$bill->name.' · '.$bill->eaten_on->translatedFormat('j M Y'), 'Total: '.$money($split->total).($tip > 0 ? ' (con propina)' : '')];
         foreach ($rows as $row) {
@@ -151,8 +215,12 @@ final class BillSummary
             $lines[] = '';
             $lines[] = 'Todos a paz y salvo.';
         }
+        if ($mismatch) {
+            $lines[] = '';
+            $lines[] = 'Ojo: '.mb_strtolower(mb_substr($mismatch, 0, 1)).mb_substr($mismatch, 1);
+        }
 
         // Money::format joins symbol and number with a non-breaking space; a plain space pastes better everywhere.
-        return new self($bill, $totals, $rows, $covers, $payments, $transfers, $warnings, $ready, max(0, $restaurantLeft), str_replace("\u{a0}", ' ', implode("\n", $lines)));
+        return new self($bill, $totals, $rows, $covers, $payments, $transfers, $items, $warnings, $ready, max(0, $restaurantLeft), str_replace("\u{a0}", ' ', implode("\n", $lines)));
     }
 }

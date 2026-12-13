@@ -27,7 +27,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 class AppPanelProvider extends PanelProvider
 {
     /** Bump when public/trips.css changes. */
-    public const TRIPS_CSS_VERSION = 7;
+    public const TRIPS_CSS_VERSION = 9;
 
     public function panel(Panel $panel): Panel
     {
