@@ -31,6 +31,7 @@ app/
     Enums/{ProposalKind,ProposalStatus}.php    gasto | pago · por aprobar | aprobado | rechazado
     Support/Settlement.php               el cálculo: cuotas, saldos y transferencias (puro, sin BD)
     Support/Split.php                    repartir una suma a mano: leer valores, repartir el resto, proponer un abono
+    Support/AccountAsOf.php              las cuentas del viaje a una fecha, ya formateadas
     Support/TripSummary.php              lo que muestran la liquidación y la página pública, ya formateado
     Enums/SplitMode.php                  cómo se lee el reparto de un gasto: personas, valores o porcentajes
     Filament/Support/SplitEditor.php     el "repartidor": una casilla por persona, cuánto falta y "Repartir el resto"
@@ -356,6 +357,10 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
   - **Crear fondo común / Aportar al fondo**: con un total a recoger, propone el aporte de cada uno
     según sus personas; guarda un pago al fondo por cada aporte. La tarjeta "Fondo común" muestra lo que
     hay en caja, lo gastado desde el fondo y lo aportado por cada uno (también en la página pública).
+  - **Estado de cuenta por fecha** (`AccountAsOf`): con la fecha que se escriba (abre en la de inicio del
+    viaje), quién estaba al día y quién debía. Es la foto de ese día: `Trip::settlement($until)` solo cuenta
+    gastos (`spent_on`) y pagos (`paid_on`) hasta esa fecha, incluida. Deja fuera los ajustes a mano, que son
+    acuerdos de hoy, y usa las personas que cada uno tiene hoy. Un pago hecho después no la cambia.
 - **Gastos y datos** (`EditTrip`): una pestaña por cosa que se escribe. Los gastos piden descripción, fecha,
   categoría, valor, moneda (y tasa si no es la del viaje), quién pagó (o varios, con lo que puso cada uno: `PayersField`), método de pago, notas y reparto:
   entre todos, por personas, por valores o por porcentajes.
@@ -386,6 +391,8 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
 - `/p/{token}` muestra su saldo, las líneas de la liquidación que le tocan, lo que pagó y los pagos que hizo
   o recibió, y debajo el mismo resumen del viaje de `/v/{token}`. No muestra las notas que el dueño escribe
   en gastos y pagos. Sin JavaScript: los formularios van dentro de `<details>`.
+- «Tu cuenta por fecha» (`?corte=2026-12-20`) dice si esa persona estaba al día en la fecha que ponga; solo lo
+  suyo. El enlace de solo lectura no lo tiene.
 - Desde ahí envía **gastos** (quién pagó: él, otro participante, el fondo, o varios con lo que puso cada uno; entre quiénes: un número de
   personas por cada uno, que arranca en las del viaje y se puede cambiar, p. ej. 1,5; 0 o vacío = no
   participa) y **avisos de pago** ("Ya pagué" en una línea que le toca pagar). Cada envío es una fila de

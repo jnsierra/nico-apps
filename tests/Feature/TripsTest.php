@@ -18,7 +18,9 @@ use App\Modules\Trips\Models\ExpensePayer;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
+use App\Modules\Trips\Support\AccountAsOf;
 use App\Support\Money;
+use Carbon\CarbonImmutable;
 use Database\Seeders\PaipaSeeder;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -1324,5 +1326,79 @@ class TripsTest extends TestCase
         }
         $this->assertTrue($four->fresh()->isPending());
         $this->assertSame(0, Expense::where('description', 'Cuatro')->count());
+    }
+
+    // --- Accounts at a date -----------------------------------------------------------------
+
+    public function test_the_accounts_at_a_date_only_count_what_was_dated_up_to_that_day(): void
+    {
+        $trip = $this->paipa();
+        [$carol, $nelson, $diana] = [$this->person($trip, 'Carol'), $this->person($trip, 'Nelson'), $this->person($trip, 'Diana')];
+        $today = $trip->settlement();
+        $trip->payments()->create(['paid_on' => '2026-12-22', 'from_participant_id' => $carol->id, 'to_participant_id' => $nelson->id, 'amount' => '599631.25']);
+        $trip->payments()->create(['paid_on' => '2026-12-22', 'from_participant_id' => $carol->id, 'to_participant_id' => $diana->id, 'amount' => '41337.50']);
+
+        // Paid on the 22nd: on the 20th and 21st the debt was still there.
+        foreach (['2026-12-20', '2026-12-21'] as $day) {
+            $this->assertSame(-64096875, AccountAsOf::for($trip, $day)->people[$carol->id]['cents']);
+        }
+        $this->assertSame($today->transfers, $trip->settlement(CarbonImmutable::parse('2026-12-20'))->transfers);
+        $asOf = AccountAsOf::for($trip, '2026-12-22');
+        $this->assertSame(0, $asOf->people[$carol->id]['cents']);
+        $this->assertSame([], $asOf->transfersOf($carol->id));
+        $this->assertSame(2, $asOf->debtors);
+
+        // An expense of the 21st is not in the 20th; what is agreed by hand today does not change the past.
+        (new Expense(['trip_id' => $trip->id]))->saveWithShares([
+            'spent_on' => '2026-12-21', 'description' => 'Cena', 'category' => ExpenseCategory::Food, 'paid_by_id' => $diana->id, 'amount' => '800000',
+        ]);
+        $trip->plannedTransfers()->create(['from_participant_id' => $carol->id, 'to_participant_id' => $diana->id, 'amount' => '1000']);
+        $this->assertSame($today->balance, $trip->settlement(CarbonImmutable::parse('2026-12-20'))->balance);
+        $this->assertSame($today->transfers, $trip->settlement(CarbonImmutable::parse('2026-12-20'))->transfers);
+        $this->assertSame(-12500000, AccountAsOf::for($trip, '2026-12-22')->people[$carol->id]['cents']);
+
+        // Only the first expense (the 22nd of November); before it there was nothing.
+        $this->assertSame(124060000, $trip->settlement(CarbonImmutable::parse('2026-11-22'))->total);
+        $this->assertTrue(AccountAsOf::for($trip, '2026-11-21')->empty);
+        $this->assertFalse(AccountAsOf::for($trip, '2026-11-22')->empty);
+    }
+
+    public function test_the_settlement_page_shows_the_accounts_at_the_date_typed(): void
+    {
+        $this->login();
+        $trip = $this->paipa();
+        $page = Livewire::test(TripSettlement::class, ['record' => $trip->id])
+            ->assertSet('asOf', '2026-12-20')
+            ->assertSeeInOrder(self::money(['Estado de cuenta por fecha', 'Al 20 dic. 2026 debían 3 personas: $ 1.687.187,50', 'Carol', 'Debía $ 640.968,75']));
+
+        $page->set('asOf', '2026-11-21')->assertSee('No había gastos ni pagos registrados hasta el 21 nov. 2026.')->assertDontSee('estaban al día');
+        // Half typed or cleared: back to the first day of the trip.
+        $page->set('asOf', '')->assertSee('Al 20 dic. 2026 debían');
+        Livewire::withQueryParams(['corte' => ['x']])->test(TripSettlement::class, ['record' => $trip->id])->assertSet('asOf', '2026-12-20');
+
+        foreach ($trip->settlement()->transfers as $t) {
+            $trip->payments()->create(['paid_on' => '2026-12-19', 'from_participant_id' => $t['from'], 'to_participant_id' => $t['to'], 'amount' => Money::fromCents($t['cents'])]);
+        }
+        $page->set('asOf', '2026-12-19')->assertSee('Al 19 dic. 2026 todos estaban al día.');
+
+        $trip->update(['start_date' => null, 'end_date' => null]);
+        Livewire::test(TripSettlement::class, ['record' => $trip->id])->assertSet('asOf', today()->toDateString());
+    }
+
+    public function test_a_participant_checks_their_own_account_at_a_date(): void
+    {
+        [$trip, $carol, $page] = $this->carol();
+        $trip->payments()->create(['paid_on' => '2026-12-22', 'from_participant_id' => $carol->id, 'to_participant_id' => $this->person($trip, 'Nelson')->id, 'amount' => '640968.75']);
+
+        $this->get($page)->assertOk()->assertSeeInOrder(self::money(['Tu cuenta por fecha', 'value="2026-12-20"', 'Al 20 dic. 2026 debías $ 640.968,75', 'Le debías a', 'Nelson']), false)
+            ->assertDontSee('Estado de cuenta por fecha');
+        $this->get("{$page}?corte=2026-12-22")->assertOk()->assertSee('Al 22 dic. 2026 estabas al día');
+        $this->get("{$page}?corte=2026-11-01")->assertOk()->assertSee('No había gastos ni pagos registrados hasta el 1 nov. 2026.');
+        foreach (['corte=ayer', 'corte=2026-02-31', 'corte[]=2026-12-22', 'corte='] as $bad) {
+            $this->get("{$page}?{$bad}")->assertOk()->assertSee('Al 20 dic. 2026 debías');
+        }
+
+        $trip->newShareToken();
+        $this->get("/v/{$trip->share_token}?corte=2026-12-20")->assertOk()->assertDontSee('por fecha');
     }
 }

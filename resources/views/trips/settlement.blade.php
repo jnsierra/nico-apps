@@ -6,7 +6,7 @@
                 <a href="{{ \App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip::getUrl(['record' => $summary->trip, 'relation' => \App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip::PROPOSALS_TAB]) }}">Revisar</a>
             </p>
         @endif
-        @include('trips._summary', ['summary' => $summary, 'page' => $this])
+        @include('trips._summary', ['summary' => $summary, 'page' => $this, 'accountAsOf' => $accountAsOf])
 
         <section class="trip-card">
             <h2>Enlace de solo lectura</h2>

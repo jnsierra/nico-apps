@@ -10,6 +10,7 @@ use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Payment;
 use App\Modules\Trips\Models\PlannedTransfer;
 use App\Modules\Trips\Models\Trip;
+use App\Modules\Trips\Support\AccountAsOf;
 use App\Modules\Trips\Support\Split;
 use App\Modules\Trips\Support\TripSummary;
 use App\Support\Money;
@@ -29,6 +30,7 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Url;
 
 /**
  * First screen of a trip: totals, each participant's balance, who pays whom, and the read-only link.
@@ -46,9 +48,14 @@ class TripSettlement extends Page
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedScale;
 
+    /** Day of the "Estado de cuenta por fecha" card. Whatever arrives here is read by AccountAsOf::date(). */
+    #[Url(as: 'corte')]
+    public mixed $asOf = null;
+
     public function mount(int|string $record): void
     {
         $this->record = $this->resolveRecord($record);
+        $this->asOf = AccountAsOf::date($this->asOf, $this->trip())->toDateString();
     }
 
     public function getTitle(): string
@@ -73,7 +80,7 @@ class TripSettlement extends Page
 
     protected function getViewData(): array
     {
-        return ['summary' => TripSummary::for($this->trip())];
+        return ['summary' => TripSummary::for($this->trip()), 'accountAsOf' => AccountAsOf::for($this->trip(), $this->asOf)];
     }
 
     /** Button next to each suggested transfer; opens with payer, receiver and amount already filled in. */

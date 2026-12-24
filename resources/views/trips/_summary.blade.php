@@ -105,6 +105,11 @@
     @endif
 </section>
 
+{{-- Only in the panel: a participant's page has its own, about them alone. --}}
+@if ($page && isset($accountAsOf))
+    @include('trips._as_of', ['accountAsOf' => $accountAsOf])
+@endif
+
 @if ($summary->fund)
     <section class="trip-card">
         <h2>{{ $summary->fund['name'] }}</h2>

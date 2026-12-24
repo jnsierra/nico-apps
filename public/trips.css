@@ -98,6 +98,11 @@
 .trip-weights label > span { min-width: 0; overflow-wrap: anywhere; }
 .trip-field.trip-weights input[type="text"] { width: 5.5rem; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
 .trip-field.trip-payers input[type="text"] { width: 9rem; }
+.trip-as-of { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; margin: 0.75rem 0; }
+label.trip-as-of { display: grid; gap: 0.25rem; max-width: 14rem; }
+.trip-as-of .trip-field { flex: 0 1 14rem; }
+.trip-verdict { margin: 0.75rem 0 0.25rem; font-weight: 600; }
+.trip-card h3 { margin: 1rem 0 0; font-size: 0.875rem; font-weight: 600; color: var(--trip-muted); }
 .trip-button { justify-self: start; min-height: 2.75rem; padding: 0.5rem 1.125rem; border: 1px solid var(--trip-accent); border-radius: 0.5rem; background: var(--trip-accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .trip-button:hover { background: #115e59; }
 .trip-button-quiet { min-height: 2rem; padding: 0.25rem 0.75rem; border-color: var(--trip-line); background: var(--trip-card); color: var(--trip-ink); font-size: 0.875rem; }

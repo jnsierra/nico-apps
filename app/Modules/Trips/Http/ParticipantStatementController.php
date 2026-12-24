@@ -6,6 +6,7 @@ use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
+use App\Modules\Trips\Support\AccountAsOf;
 use App\Modules\Trips\Support\ParticipantStatement;
 use App\Modules\Trips\Support\Split;
 use App\Support\Money;
@@ -28,10 +29,15 @@ class ParticipantStatementController
 
     private const NOBODY = 'Pon al menos a una persona entre quienes se reparte.';
 
-    public function show(string $token): Response
+    public function show(Request $request, string $token): Response
     {
+        $participant = $this->participant($token);
+
         return response()
-            ->view('trips.statement', ['statement' => ParticipantStatement::for($this->participant($token))])
+            ->view('trips.statement', [
+                'statement' => ParticipantStatement::for($participant),
+                'asOf' => AccountAsOf::for($participant->trip, $request->query('corte')),
+            ])
             ->header('X-Robots-Tag', 'noindex, nofollow')
             ->header('Cache-Control', 'no-store, private')
             ->header('Referrer-Policy', 'no-referrer');

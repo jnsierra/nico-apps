@@ -115,6 +115,48 @@
             @endif
         </section>
 
+        <section class="trip-card" id="corte">
+            <h2>Tu cuenta por fecha</h2>
+            <p class="trip-muted">Mira si estabas al día en una fecha. Cuentan los gastos y pagos con fecha hasta ese día.</p>
+            <form method="get" action="{{ route('trips.statement', $me->access_token) }}#corte" class="trip-as-of">
+                <label class="trip-field">
+                    <span>Fecha</span>
+                    <input type="date" name="corte" required min="2000-01-01" max="2099-12-31" value="{{ $asOf->date->toDateString() }}">
+                </label>
+                <button type="submit" class="trip-button">Ver</button>
+            </form>
+            @php($then = $asOf->people[$me->id])
+            @if ($asOf->empty)
+                <p class="trip-empty">No había gastos ni pagos registrados hasta el {{ $asOf->day }}.</p>
+            @else
+                <p class="trip-verdict">
+                    @if ($then['cents'] < 0)
+                        <span class="trip-minus">Al {{ $asOf->day }} debías {{ $then['amount'] }}</span>
+                    @elseif ($then['cents'] > 0)
+                        <span class="trip-plus">Al {{ $asOf->day }} te debían {{ $then['amount'] }}</span>
+                    @else
+                        <span class="trip-plus">Al {{ $asOf->day }} estabas al día</span>
+                    @endif
+                </p>
+                @if ($mine = $asOf->transfersOf($me->id))
+                    <ul class="trip-rows">
+                        @foreach ($mine as $transfer)
+                            <li class="trip-row">
+                                <div class="trip-row-main">
+                                    @if ($transfer['from_id'] === $me->id)
+                                        <span>Le debías a</span> <strong>{{ $transfer['to'] }}</strong>
+                                    @else
+                                        <strong>{{ $transfer['from'] }}</strong> <span>te debía</span>
+                                    @endif
+                                </div>
+                                <div class="trip-row-side"><span class="trip-amount">{{ $transfer['amount'] }}</span></div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            @endif
+        </section>
+
         <section class="trip-card" id="gasto">
             <h2>Registrar un gasto</h2>
             @if (! $statement->canSend)

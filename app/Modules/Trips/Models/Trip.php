@@ -4,6 +4,7 @@ namespace App\Modules\Trips\Models;
 
 use App\Modules\Trips\Support\Settlement;
 use App\Support\Money;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
@@ -78,8 +79,11 @@ class Trip extends Model
         return $this->hasMany(Payment::class);
     }
 
-    /** Balances and suggested transfers, from what is in the database right now. */
-    public function settlement(): Settlement
+    /**
+     * Balances and suggested transfers, from what is in the database right now. With $until, only what is
+     * dated up to that day (included), and without the lines fixed by hand: those are agreements of today.
+     */
+    public function settlement(?CarbonInterface $until = null): Settlement
     {
         $participants = $this->participants()->get()->mapWithKeys(fn (Participant $p): array => [$p->id => [
             'weight' => Money::scale($p->weight, 2),
@@ -87,21 +91,23 @@ class Trip extends Model
             'order' => $p->sort_order,
         ]])->all();
 
-        $expenses = $this->expenses()->with(['shares', 'payers'])->get()->map(fn (Expense $e): array => [
-            'payers' => $e->paidCents(),
-            'cents' => Money::toCents($e->base_amount),
-            'shares' => $e->shares->isEmpty()
-                ? null
-                : $e->shares->mapWithKeys(fn (ExpenseShare $s): array => [$s->participant_id => Money::scale($s->weight, 2)])->all(),
-        ]);
+        $expenses = $this->expenses()->with(['shares', 'payers'])
+            ->when($until, fn ($query) => $query->whereDate('spent_on', '<=', $until))->get()->map(fn (Expense $e): array => [
+                'payers' => $e->paidCents(),
+                'cents' => Money::toCents($e->base_amount),
+                'shares' => $e->shares->isEmpty()
+                    ? null
+                    : $e->shares->mapWithKeys(fn (ExpenseShare $s): array => [$s->participant_id => Money::scale($s->weight, 2)])->all(),
+            ]);
 
-        $payments = $this->payments()->get()->map(fn (Payment $p): array => [
-            'from' => $p->from_participant_id,
-            'to' => $p->to_participant_id,
-            'cents' => Money::toCents($p->amount),
-        ]);
+        $payments = $this->payments()
+            ->when($until, fn ($query) => $query->whereDate('paid_on', '<=', $until))->get()->map(fn (Payment $p): array => [
+                'from' => $p->from_participant_id,
+                'to' => $p->to_participant_id,
+                'cents' => Money::toCents($p->amount),
+            ]);
 
-        $fixed = $this->plannedTransfers()->get()->map(fn (PlannedTransfer $t): array => [
+        $fixed = $until ? [] : $this->plannedTransfers()->get()->map(fn (PlannedTransfer $t): array => [
             'id' => $t->id,
             'from' => $t->from_participant_id,
             'to' => $t->to_participant_id,

@@ -28,10 +28,12 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   - *Presupuesto* (`/presupuesto`): personas con sus ingresos (varios por persona, en pesos o en otra moneda con su tasa), categorías, ítems del presupuesto mensual, gastos
     por mes y el resumen del mes (presupuesto contra gastado, pagado/pendiente, balance por persona). Reemplaza
     el Excel `Presupuesto_Mensual.xlsx`; los datos se pegan desde Excel con «Importar».
-- **Presupuesto, segunda tanda (hecha en local, 2026-12-12; sin publicar):** varios ingresos por persona
+- **Presupuesto, segunda tanda (hecha y publicada):** varios ingresos por persona
   en pesos o en otra moneda con su tasa, tipo «Ahorro», familiares que se marcan en cada gasto («quiénes
   estaban», con el reparto «Por familiar» en el resumen) y enlace personal `/h/{token}` desde el que una
   persona del hogar ve el mes y envía gastos que el dueño aprueba en «Por aprobar».
+- **Viajes, pagos y fechas:** un gasto pagado entre varios (hecho y publicado, 2026-12-24) y estado de cuenta a
+  una fecha, en la liquidación y en el enlace personal (hecho y publicado, 2026-12-24).
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
