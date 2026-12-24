@@ -83,6 +83,7 @@ database/
   migrations/2026_12_11_000002_*         trip_planned_transfers (ajustes manuales de la liquidación)
   migrations/2026_12_12_000001_*         split_mode en gastos, reparto con montos, is_fund en participantes
   migrations/2026_12_12_000002_*         access_token en participantes y trip_proposals
+  migrations/2026_12_23_000001_*         trip_expense_payers y payers en trip_proposals
   migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
@@ -190,7 +191,7 @@ erDiagram
     date spent_on
     string description
     string category "ExpenseCategory"
-    bigint paid_by_id FK "participante que pagó"
+    bigint paid_by_id FK "quien pagó; con varios, quien más puso"
     string payment_method "nullable, PaymentMethod"
     text notes "nullable"
     decimal amount "en la moneda del gasto"
@@ -198,6 +199,11 @@ erDiagram
     decimal exchange_rate "1 unidad de currency en base_currency"
     decimal base_amount "amount x exchange_rate; lo calcula el modelo"
     string split_mode "weights | amounts | percent (SplitMode)"
+  }
+  trip_expense_payers {
+    bigint expense_id FK
+    bigint participant_id FK
+    decimal amount "lo que puso, en la moneda del gasto"
   }
   trip_expense_shares {
     bigint expense_id FK
@@ -230,6 +236,7 @@ erDiagram
     bigint to_participant_id FK "nullable; pagos: quién recibió"
     decimal amount "en base_currency"
     json split "nullable; gastos: id → personas por las que paga en ese gasto. null = todos con las del viaje"
+    json payers "nullable; gastos: id → cuánto puso. null = todo lo pagó from_participant_id"
     text notes "nullable"
     string review_note "nullable; motivo del rechazo"
     string nonce "único: un formulario enviado dos veces crea una fila"
@@ -241,6 +248,8 @@ erDiagram
   trips ||--o{ trip_expenses : ""
   trips ||--o{ trip_payments : ""
   trip_participants ||--o{ trip_expenses : "paid_by_id"
+  trip_expenses ||--o{ trip_expense_payers : ""
+  trip_participants ||--o{ trip_expense_payers : ""
   trip_expenses ||--o{ trip_expense_shares : ""
   trip_participants ||--o{ trip_expense_shares : ""
 ```
@@ -253,6 +262,9 @@ erDiagram
   es el número de cada fila: **personas** (`weights`), **valor exacto** en la moneda del gasto (`amounts`,
   deben sumar el gasto) o **porcentaje** (`percent`, deben sumar 100). Para el cálculo los tres son lo
   mismo: el gasto se divide en proporción a esos números, así que `Settlement` no distingue modos.
+- **Quién pagó un gasto.** Sin filas en `trip_expense_payers`, todo lo pagó `paid_by_id`. Con filas (dos o
+  más, deben sumar el gasto) cada quien puso lo suyo, y `paid_by_id` queda en quien más puso.
+  `Expense::paidCents()` da lo de cada uno en la moneda del viaje, y es lo que recibe `Settlement`.
 - **Fondo común.** Es un participante más con `is_fund` y peso 0 ("Fondo común"), no una contabilidad
   aparte. Aportar es un pago de una persona al fondo; un gasto puede figurar como pagado por el fondo; el
   fondo nunca tiene cuota de un gasto. Con eso la liquidación de siempre dice cuánto devuelve el fondo a
@@ -345,7 +357,7 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
     según sus personas; guarda un pago al fondo por cada aporte. La tarjeta "Fondo común" muestra lo que
     hay en caja, lo gastado desde el fondo y lo aportado por cada uno (también en la página pública).
 - **Gastos y datos** (`EditTrip`): una pestaña por cosa que se escribe. Los gastos piden descripción, fecha,
-  categoría, valor, moneda (y tasa si no es la del viaje), quién pagó, método de pago, notas y reparto:
+  categoría, valor, moneda (y tasa si no es la del viaje), quién pagó (o varios, con lo que puso cada uno: `PayersField`), método de pago, notas y reparto:
   entre todos, por personas, por valores o por porcentajes.
 - **El repartidor** (`SplitEditor`): la pieza que comparten el reparto de un gasto, el abono y los aportes
   al fondo. Una casilla por persona, una línea "Repartido X de Y · faltan Z" que se actualiza al salir de
@@ -374,7 +386,7 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
 - `/p/{token}` muestra su saldo, las líneas de la liquidación que le tocan, lo que pagó y los pagos que hizo
   o recibió, y debajo el mismo resumen del viaje de `/v/{token}`. No muestra las notas que el dueño escribe
   en gastos y pagos. Sin JavaScript: los formularios van dentro de `<details>`.
-- Desde ahí envía **gastos** (quién pagó: él, otro participante o el fondo; entre quiénes: un número de
+- Desde ahí envía **gastos** (quién pagó: él, otro participante, el fondo, o varios con lo que puso cada uno; entre quiénes: un número de
   personas por cada uno, que arranca en las del viaje y se puede cambiar, p. ej. 1,5; 0 o vacío = no
   participa) y **avisos de pago** ("Ya pagué" en una línea que le toca pagar). Cada envío es una fila de
   `trip_proposals` y **no está en ninguna cuenta**: `Settlement`, `TripSummary` y los totales no leen esa

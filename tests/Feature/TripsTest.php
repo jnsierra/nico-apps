@@ -14,6 +14,7 @@ use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\ProposalsRelatio
 use App\Modules\Trips\Filament\Resources\Trips\TripResource;
 use App\Modules\Trips\Filament\Support\SplitEditor;
 use App\Modules\Trips\Models\Expense;
+use App\Modules\Trips\Models\ExpensePayer;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
@@ -1138,5 +1139,190 @@ class TripsTest extends TestCase
         $this->assertTrue($lunch->fresh()->isPending());
         $this->assertFalse($tolls->fresh()->isPending());
         $this->assertSame(['Peajes'], $trip->expenses()->where('category', 'food')->pluck('description')->all());
+    }
+
+    // --- Expenses paid by several people ----------------------------------------------------
+
+    private function expensesTab(Trip $trip)
+    {
+        return Livewire::test(ExpensesRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class]);
+    }
+
+    /** @param  array<int, string>  $payers  participant id => amount as typed */
+    private function sharedExpense(array $payers, array $changes = []): array
+    {
+        return $changes + [
+            'description' => 'Asado', 'spent_on' => '2026-12-22', 'category' => ExpenseCategory::Food->value,
+            'amount' => '100.000', 'currency' => 'COP', 'split_mode' => 'all', 'several_payers' => true,
+            'payers' => collect($payers)->map(fn (string $amount, int $id): array => ['participant_id' => $id, 'amount' => $amount])->values()->all(),
+        ];
+    }
+
+    /** @return array<int, string> */
+    private function paidRows(Expense $expense): array
+    {
+        return $expense->payers()->pluck('amount', 'participant_id')->all();
+    }
+
+    public function test_an_expense_can_be_paid_by_several_people(): void
+    {
+        $this->login();
+        $trip = $this->paipa();
+        [$diana, $carol, $nelson] = [$this->person($trip, 'Diana'), $this->person($trip, 'Carol'), $this->person($trip, 'Nelson')];
+        $before = $trip->settlement();
+        $create = TestAction::make('create')->table();
+
+        // Does not add up, somebody twice, only one row.
+        $page = $this->expensesTab($trip)->callAction($create, $this->sharedExpense([$carol->id => '40.000', $diana->id => '50.000']))->assertHasActionErrors(['payers']);
+        $this->assertSame([self::money('Lo que puso cada uno suma $ 90.000 y el gasto es de $ 100.000.')], $page->errors()->all());
+        $twice = ['payers' => [['participant_id' => $diana->id, 'amount' => '60.000'], ['participant_id' => $diana->id, 'amount' => '40.000']]];
+        $this->expensesTab($trip)->callAction($create, $this->sharedExpense([], $twice))->assertHasActionErrors();
+        $this->expensesTab($trip)->callAction($create, $this->sharedExpense([$diana->id => '100.000']))->assertHasActionErrors(['payers']);
+        $this->assertSame(0, ExpensePayer::count());
+
+        $this->expensesTab($trip)->callAction($create, $this->sharedExpense([$carol->id => '40.000', $diana->id => '60.000']))->assertHasNoActionErrors();
+
+        $expense = Expense::where('description', 'Asado')->sole();
+        $this->assertSame([$carol->id => '40000.00', $diana->id => '60000.00'], $this->paidRows($expense));
+        $this->assertSame($diana->id, $expense->paid_by_id, 'Whoever put in the most.');
+
+        $after = $trip->settlement();
+        $this->assertSame($before->total + 10000000, $after->total);
+        $this->assertSame($before->paid[$carol->id] + 4000000, $after->paid[$carol->id]);
+        $this->assertSame($before->paid[$diana->id] + 6000000, $after->paid[$diana->id]);
+        $this->assertSame(0, array_sum($after->balance));
+
+        // The list says it, and its filter finds both of them.
+        $this->expensesTab($trip)->assertSee(self::money('Carol $ 40.000, Diana $ 60.000'))
+            ->filterTable('paid_by_id', $carol->id)->assertCanSeeTableRecords([$expense])
+            ->filterTable('paid_by_id', $nelson->id)->assertCanNotSeeTableRecords([$expense]);
+
+        $trip->newShareToken();
+        $this->get("/v/{$trip->share_token}")->assertOk()->assertSee(self::money('pagó Carol $ 40.000, Diana $ 60.000'));
+
+        $this->assertTrue($carol->hasMovements(), 'Somebody who paid a part cannot be deleted.');
+        $trip->delete();
+        $this->assertSame([0, 0], [ExpensePayer::count(), Participant::count()]);
+    }
+
+    public function test_editing_keeps_the_payers_and_can_go_back_to_one(): void
+    {
+        $this->login();
+        $trip = $this->paipa();
+        [$diana, $carol] = [$this->person($trip, 'Diana'), $this->person($trip, 'Carol')];
+        $expense = (new Expense(['trip_id' => $trip->id]))->saveWithShares([
+            'spent_on' => '2026-12-22', 'description' => 'Asado', 'category' => ExpenseCategory::Food, 'amount' => '100000',
+        ], null, SplitMode::Weights, [$carol->id => '40000.50', $diana->id => '59999.50']);
+        $edit = TestAction::make('edit')->table($expense);
+
+        $page = $this->expensesTab($trip)->mountAction($edit);
+        $this->assertSame(['40.000,50', '59.999,50'], array_column($page->get('mountedActions.0.data.payers'), 'amount'));
+        $page->setActionData(['description' => 'Asado del sábado'])->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('Asado del sábado', $expense->refresh()->description);
+        $this->assertSame([$carol->id => '40000.50', $diana->id => '59999.50'], $this->paidRows($expense));
+
+        // A new amount asks for the payers again.
+        $this->expensesTab($trip)->callAction($edit, ['amount' => '120.000'])->assertHasActionErrors(['payers']);
+
+        $this->expensesTab($trip)->callAction($edit, ['several_payers' => false, 'paid_by_id' => $carol->id])->assertHasNoActionErrors();
+        $this->assertSame([], $this->paidRows($expense));
+        $this->assertSame([$carol->id => 10000000], $expense->fresh()->paidCents());
+
+        // Switching it on starts from whoever was the only payer.
+        $page = $this->expensesTab($trip)->mountAction($edit)->set('mountedActions.0.data.several_payers', true);
+        $this->assertSame([$carol->id, null], array_column($page->get('mountedActions.0.data.payers'), 'participant_id'));
+    }
+
+    public function test_several_payers_in_another_currency_add_up_exactly_and_the_fund_can_be_one(): void
+    {
+        $this->login();
+        $trip = $this->paipa();
+        $carol = $this->person($trip, 'Carol');
+        $fund = $trip->openFund();
+
+        $this->expensesTab($trip)->callAction(TestAction::make('create')->table(), $this->sharedExpense(
+            [$fund->id => '33,33', $carol->id => '66,68'],
+            ['amount' => '100,01', 'currency' => 'EUR', 'exchange_rate' => 4350.123457],
+        ))->assertHasNoActionErrors();
+
+        $expense = Expense::where('description', 'Asado')->sole();
+        $this->assertSame([$fund->id => '33.33', $carol->id => '66.68'], $this->paidRows($expense));
+        $this->assertSame(Money::toCents($expense->base_amount), array_sum($expense->paidCents()));
+        $this->assertSame(0, array_sum($trip->settlement()->balance));
+        $this->assertSame("Fondo común €\u{a0}33,33, Carol €\u{a0}66,68", $expense->payersLabel());
+    }
+
+    public function test_a_participant_can_send_an_expense_paid_by_several(): void
+    {
+        [$trip, $carol, $page] = $this->carol();
+        $diana = $this->person($trip, 'Diana');
+        $before = $trip->settlement();
+        $this->get($page)->assertSee('¿Pagaron entre varios?')->assertSee('name="payers['.$diana->id.']"', false);
+
+        $send = fn (array $payers, array $changes = []) => $this->post("{$page}/gastos", $this->expenseForm($trip, ['payers' => $payers] + $changes));
+        $send([$carol->id => '60.000', $diana->id => '50.000'])->assertSessionHasErrorsIn('expense', ['payers']);
+        $send([$carol->id => 'la mitad', $diana->id => '60.000'])->assertSessionHasErrorsIn('expense', ['payers']);
+        $send([$carol->id => ['x'], $diana->id => '120.000'])->assertSessionHasErrorsIn('expense', ['payers']);
+        $send([$carol->id => '60.000', 999999 => '60.000'])->assertSessionHasErrorsIn('expense', ['payers']);
+        $this->assertSame(0, Proposal::count());
+
+        $send([$carol->id => '50.000', $diana->id => '70.000', 999999 => '5'])->assertSessionHasNoErrors();
+        $proposal = Proposal::sole();
+        $this->assertEquals([$carol->id => '50000.00', $diana->id => '70000.00'], $proposal->payers);
+        $this->assertSame([$diana->id, $carol->id], [$proposal->from_participant_id, $proposal->participant_id]);
+        $this->assertSame($before->balance, $trip->settlement()->balance);
+        $this->get($page)->assertSee(self::money('Carol $ 50.000'))->assertSee(self::money('Diana $ 70.000'));
+
+        $expense = $proposal->approve();
+        $this->assertEquals([$carol->id => '50000.00', $diana->id => '70000.00'], $this->paidRows($expense));
+        $this->assertSame($before->paid[$carol->id] + 5000000, $trip->settlement()->paid[$carol->id]);
+        // Each one sees their own part, not the whole expense.
+        $this->get($page)->assertSee(self::money('pusiste $ 50.000 de $ 120.000'));
+
+        // One box with the whole amount is a single payer, whatever the select says.
+        $send([$diana->id => '120.000'], ['description' => 'Peajes'])->assertSessionHasNoErrors();
+        $tolls = Proposal::where('description', 'Peajes')->sole();
+        $this->assertSame([null, $diana->id], [$tolls->payers, $tolls->from_participant_id]);
+    }
+
+    public function test_the_owner_corrects_the_payers_of_what_was_sent(): void
+    {
+        [$trip, $carol, $page] = $this->carol();
+        [$diana, $nelson] = [$this->person($trip, 'Diana'), $this->person($trip, 'Nelson')];
+        $guest = $trip->participants()->create(['name' => 'Invitado']);
+        $this->login();
+        $tab = fn () => Livewire::test(ProposalsRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class]);
+        $rows = fn (array $payers): array => $this->sharedExpense($payers)['payers'];
+        $send = fn (string $name, array $payers) => $this->post("{$page}/gastos", $this->expenseForm($trip, ['description' => $name, 'payers' => $payers]))->assertSessionHasNoErrors();
+
+        $send('Uno', [$carol->id => '50.000', $guest->id => '70.000']);
+        $send('Dos', [$carol->id => '50.000', $diana->id => '70.000']);
+        $send('Tres', []);
+        [$one, $two, $three] = Proposal::orderBy('id')->get()->all();
+        $this->assertTrue($guest->hasMovements());
+        $tab()->assertSee(self::money('Carol $ 50.000'));
+
+        $tab()->callAction(TestAction::make('approve')->table($one), ['payers' => $rows([$carol->id => '50.000', $nelson->id => '60.000'])])->assertHasActionErrors(['payers']);
+        $tab()->callAction(TestAction::make('approve')->table($one), ['payers' => $rows([$carol->id => '50.000', $nelson->id => '70.000'])])->assertHasNoActionErrors();
+        $this->assertEquals([$carol->id => '50000.00', $nelson->id => '70000.00'], $this->paidRows(Expense::where('description', 'Uno')->sole()));
+
+        $tab()->callAction(TestAction::make('approve')->table($two), ['several_payers' => false, 'from_participant_id' => $carol->id])->assertHasNoActionErrors();
+        $this->assertSame([$carol->id => 12000000], Expense::where('description', 'Dos')->sole()->paidCents());
+
+        $tab()->callAction(TestAction::make('approve')->table($three), ['several_payers' => true, 'payers' => $rows([$carol->id => '20.000', $diana->id => '100.000'])])->assertHasNoActionErrors();
+        $this->assertEquals([$carol->id => '20000.00', $diana->id => '100000.00'], $this->paidRows(Expense::where('description', 'Tres')->sole()));
+
+        // A payer who is gone stops it, without leaving anything behind.
+        $send('Cuatro', [$carol->id => '50.000', $guest->id => '70.000']);
+        $four = Proposal::where('description', 'Cuatro')->sole();
+        $four->update(['from_participant_id' => $carol->id, 'payers' => [$carol->id => '50000.00', 999999 => '70000.00']]);
+        try {
+            $four->approve();
+            $this->fail('It should not enter the accounts.');
+        } catch (\DomainException $problem) {
+            $this->assertStringContainsString('participante del viaje', $problem->getMessage());
+        }
+        $this->assertTrue($four->fresh()->isPending());
+        $this->assertSame(0, Expense::where('description', 'Cuatro')->count());
     }
 }

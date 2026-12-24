@@ -99,6 +99,9 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Presupuesto: el mes de un gasto es su `period` (`2026-06`), no el mes de su fecha (el mes del hogar
   arranca con la quincena). El dueño «Ambos» es `person_id` nulo. Hay un solo presupuesto para todos los
   meses.
+- Un gasto de Viajes lo pueden pagar varios (`trip_expense_payers`, en la moneda del gasto; sin filas, todo lo
+  pagó `paid_by_id`). Quién pagó y cuánto se lee siempre con `Expense::paidCents()` o `payersLabel()`, nunca
+  directo de `paid_by_id`: con varios, ahí solo está quien más puso.
 - El fondo común es un participante con `is_fund` y peso 0. Donde se cuenten o listen personas, usar
   `Trip::people()`, no `participants()`.
 - Los estados y categorías son `string` en la BD con un enum de PHP (no `ENUM` de MariaDB): agregar un

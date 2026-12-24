@@ -40,7 +40,7 @@ final class TripSummary
         $participants = $trip->participants()->get()->keyBy('id');
         $settlement = $trip->settlement();
         $totalWeight = $trip->totalWeight();
-        $expenses = $trip->expenses()->with('paidBy')->orderByDesc('spent_on')->orderByDesc('id')->get();
+        $expenses = $trip->expenses()->with(['paidBy', 'payers.participant'])->orderByDesc('spent_on')->orderByDesc('id')->get();
 
         $totals = [
             ['label' => 'Total del viaje', 'value' => $money($settlement->total)],

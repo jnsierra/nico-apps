@@ -81,7 +81,7 @@ final class ParticipantStatement
                 ? 'Pago a '.($names[$p->to_participant_id] ?? '—')
                 : (string) $p->description,
             'detail' => $date($p->happened_on).($p->kind === ProposalKind::Expense
-                ? ' · pagó '.($names[$p->from_participant_id] ?? '—').' · '.self::among($p->split, $names->all())
+                ? ' · pagó '.self::paidBy($p, $names->all()).' · '.self::among($p->split, $names->all())
                 : ''),
             'amount' => $money(Money::toCents($p->amount)),
             'review_note' => $p->review_note,
@@ -89,12 +89,18 @@ final class ParticipantStatement
 
         // The owner's notes on expenses and payments are theirs: not shown here.
         $movements = [];
-        foreach ($summary->expenses->where('paid_by_id', $id) as $expense) {
+        foreach ($summary->expenses as $expense) {
+            $put = $expense->paidCents()[$id] ?? null;
+            if ($put === null) {
+                continue;
+            }
             $movements[] = [
                 'on' => $expense->spent_on,
                 'title' => $expense->description,
-                'detail' => $date($expense->spent_on).' · gasto que pagaste',
-                'amount' => $money(Money::toCents($expense->base_amount)),
+                'detail' => $date($expense->spent_on).($expense->payers->isEmpty()
+                    ? ' · gasto que pagaste'
+                    : ' · pusiste '.$money($put).' de '.$money(Money::toCents($expense->base_amount))),
+                'amount' => $money($put),
             ];
         }
         foreach ($trip->payments()->get() as $payment) {
@@ -121,6 +127,21 @@ final class ParticipantStatement
             $names->all(),
             $proposals->where('status', ProposalStatus::Pending)->count() < Proposal::MAX_PENDING,
         );
+    }
+
+    /** Who paid a reported expense: "Diana" or "Diana $ 60.000, Carol $ 40.000". */
+    public static function paidBy(Proposal $proposal, array $names): string
+    {
+        if (! $proposal->payers) {
+            return $names[$proposal->from_participant_id] ?? '—';
+        }
+
+        $parts = [];
+        foreach ($proposal->payers as $id => $amount) {
+            $parts[] = ($names[$id] ?? '—').' '.Money::format(Money::toCents($amount), $proposal->trip->base_currency);
+        }
+
+        return implode(', ', $parts);
     }
 
     /**

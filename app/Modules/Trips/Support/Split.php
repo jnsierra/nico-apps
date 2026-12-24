@@ -28,6 +28,18 @@ final class Split
         return $parsed;
     }
 
+    /** Whoever has the largest part (the first of them on a tie). */
+    public static function largest(array $parsed): int
+    {
+        return (int) array_search(max($parsed), $parsed, true);
+    }
+
+    /** Why several payers cannot be saved: what they put in is not the expense. */
+    public static function payersMismatch(int $given, int $total, string $currency): string
+    {
+        return 'Lo que puso cada uno suma '.Money::format($given, $currency).' y el gasto es de '.Money::format($total, $currency).'.';
+    }
+
     /** What is still to hand out (negative = handed out too much). */
     public static function left(int $total, array $parsed): int
     {

@@ -87,8 +87,8 @@ class Trip extends Model
             'order' => $p->sort_order,
         ]])->all();
 
-        $expenses = $this->expenses()->with('shares')->get()->map(fn (Expense $e): array => [
-            'paid_by' => $e->paid_by_id,
+        $expenses = $this->expenses()->with(['shares', 'payers'])->get()->map(fn (Expense $e): array => [
+            'payers' => $e->paidCents(),
             'cents' => Money::toCents($e->base_amount),
             'shares' => $e->shares->isEmpty()
                 ? null

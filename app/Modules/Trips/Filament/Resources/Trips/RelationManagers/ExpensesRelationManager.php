@@ -6,6 +6,7 @@ use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\PaymentMethod;
 use App\Modules\Trips\Enums\SplitMode;
+use App\Modules\Trips\Filament\Support\PayersField;
 use App\Modules\Trips\Filament\Support\SplitEditor;
 use App\Modules\Trips\Models\Expense;
 use App\Modules\Trips\Models\Participant;
@@ -28,6 +29,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 
 class ExpensesRelationManager extends RelationManager
@@ -83,10 +85,13 @@ class ExpensesRelationManager extends RelationManager
                 ->visible(fn (Get $get): bool => $get('currency') !== $trip->base_currency)
                 ->required(fn (Get $get): bool => $get('currency') !== $trip->base_currency)
                 ->columnSpanFull(),
-            Select::make('paid_by_id')->label('Pagado por')
-                ->options($participants->pluck('name', 'id'))
-                ->default($participants->firstWhere('is_me', true)?->id)
-                ->required(),
+            ...PayersField::make(
+                'paid_by_id',
+                'Pagado por',
+                $participants->pluck('name', 'id')->all(),
+                fn (Get $get): string => $get('currency') ?: $trip->base_currency,
+                $participants->firstWhere('is_me', true)?->id,
+            ),
             Select::make('payment_method')->label('Método de pago')->options(PaymentMethod::class),
             Textarea::make('notes')->label('Lugar / notas')->rows(2)->maxLength(2000)->columnSpanFull(),
             Select::make('split_mode')->label('Cómo se reparte')
@@ -130,12 +135,13 @@ class ExpensesRelationManager extends RelationManager
         return $table
             ->recordTitleAttribute('description')
             ->defaultSort('spent_on', 'desc')
-            ->modifyQueryUsing(fn ($query) => $query->with(['paidBy', 'shares.participant']))
+            ->modifyQueryUsing(fn ($query) => $query->with(['paidBy', 'payers.participant', 'shares.participant']))
             ->columns([
                 TextColumn::make('description')->label('Gasto')->weight('medium')->wrap()->searchable()
                     ->description(fn (Expense $record): string => $record->category->getLabel()),
                 TextColumn::make('spent_on')->label('Fecha')->date('j M Y')->sortable(),
-                TextColumn::make('paidBy.name')->label('Pagó')
+                TextColumn::make('paidBy.name')->label('Pagó')->wrap()
+                    ->state(fn (Expense $record): string => $record->payersLabel())
                     ->description(fn (Expense $record): ?string => $record->payment_method?->getLabel()),
                 TextColumn::make('amount')->label('Valor')->sortable()->alignEnd()
                     ->formatStateUsing(fn (Expense $record): string => Money::format(Money::toCents($record->amount), $record->currency))
@@ -147,7 +153,11 @@ class ExpensesRelationManager extends RelationManager
             ])
             ->filters([
                 SelectFilter::make('category')->label('Categoría')->options(ExpenseCategory::class),
-                SelectFilter::make('paid_by_id')->label('Pagó')->options(fn () => $trip->participants()->pluck('name', 'id')),
+                SelectFilter::make('paid_by_id')->label('Pagó')->options(fn () => $trip->participants()->pluck('name', 'id'))
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->where(fn (Builder $q) => $q->where('paid_by_id', (int) $data['value'])
+                            ->orWhereHas('payers', fn (Builder $p) => $p->where('participant_id', (int) $data['value'])))),
             ])
             ->headerActions([
                 CreateAction::make()->label('Agregar gasto')
@@ -165,7 +175,7 @@ class ExpensesRelationManager extends RelationManager
                             $trip->people()->pluck('name', 'id')->all(),
                             Split::parse($record->shares->pluck('weight', 'participant_id')->all()),
                         ),
-                    ] + $data)
+                    ] + PayersField::state($record->payers->pluck('amount', 'participant_id')->all()) + $data)
                     ->using(fn (Expense $record, array $data): Expense => self::save($record, $data)),
                 DeleteAction::make()->iconButton(),
             ])
@@ -192,9 +202,10 @@ class ExpensesRelationManager extends RelationManager
         $mode = $data['split_mode'] ?? 'all';
 
         return $expense->saveWithShares(
-            Arr::except($data, self::SPLIT_FIELDS),
+            Arr::except($data, [...self::SPLIT_FIELDS, ...PayersField::FIELDS]),
             $mode === 'all' ? null : ($data['split'] ?? null),
             SplitMode::tryFrom($mode) ?? SplitMode::Weights,
+            PayersField::values($data),
         );
     }
 

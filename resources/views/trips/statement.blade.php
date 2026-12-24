@@ -165,6 +165,20 @@
                                 </select>
                             </label>
                         </div>
+                        <details class="trip-disclose" @if ($retry && array_filter((array) old('payers'))) open @endif>
+                            <summary>¿Pagaron entre varios?</summary>
+                            <fieldset class="trip-field trip-weights trip-payers">
+                                <legend>Cuánto puso cada uno ({{ $trip->base_currency }})</legend>
+                                <p class="trip-muted">Debe sumar el valor del gasto. Si llenas esto, no cuenta lo que diga «Quién pagó». Vacío = no puso nada.</p>
+                                @foreach ($statement->payers as $id => $name)
+                                    <label>
+                                        <span>{{ $id === $me->id ? $name.' (yo)' : $name }}</span>
+                                        <input type="text" name="payers[{{ $id }}]" inputmode="decimal" autocomplete="off" maxlength="30"
+                                            value="{{ $retry ? old('payers.'.$id) : '' }}" aria-label="Cuánto puso {{ $name }}">
+                                    </label>
+                                @endforeach
+                            </fieldset>
+                        </details>
                         <fieldset class="trip-field trip-weights">
                             <legend>Entre quiénes se reparte</legend>
                             <p class="trip-muted">Personas por las que paga cada uno en este gasto. Cámbialo si alguien cubre la parte de otro (por ejemplo 1,5). 0 o vacío = no participa.</p>

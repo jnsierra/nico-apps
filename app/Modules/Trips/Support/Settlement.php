@@ -44,8 +44,9 @@ final class Settlement
 
     /**
      * @param  array<int, array{weight: int, is_me?: bool, order?: int}>  $participants  by id; weight in hundredths
-     * @param  iterable<array{paid_by: int, cents: int, shares?: array<int, int>|null}>  $expenses  shares: id => weight
-     *                                                                                              in hundredths, null = everybody by trip weight
+     * @param  iterable<array{paid_by?: int, payers?: array<int, int>, cents: int, shares?: array<int, int>|null}>  $expenses  shares: id => weight
+     *                                                                                                                         in hundredths, null = everybody by trip weight;
+     *                                                                                                                         payers: id => cents when several paid (they add up to cents)
      * @param  iterable<array{from: int, to: int, cents: int}>  $payments
      * @param  iterable<array{id?: int|null, from: int, to: int, cents: int}>  $fixed  transfers agreed by hand, not paid yet
      */
@@ -63,7 +64,9 @@ final class Settlement
 
         foreach ($expenses as $expense) {
             $total += $expense['cents'];
-            $paid[$expense['paid_by']] = ($paid[$expense['paid_by']] ?? 0) + $expense['cents'];
+            foreach ($expense['payers'] ?? [$expense['paid_by'] => $expense['cents']] as $id => $cents) {
+                $paid[$id] = ($paid[$id] ?? 0) + $cents;
+            }
 
             $weights = array_filter($expense['shares'] ?? [], fn (int $w): bool => $w > 0) ?: $tripWeights;
             ksort($weights);

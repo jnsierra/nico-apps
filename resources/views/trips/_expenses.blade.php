@@ -9,7 +9,7 @@
                         <strong>{{ $expense->description }}</strong>
                         <span class="trip-muted">
                             {{ $expense->spent_on->translatedFormat('j M Y') }} · {{ $expense->category->getLabel() }}
-                            · pagó {{ $expense->paidBy->name }}
+                            · pagó {{ $expense->payersLabel() }}
                         </span>
                     </div>
                     <div class="trip-row-side">

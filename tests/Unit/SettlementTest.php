@@ -157,4 +157,16 @@ class SettlementTest extends TestCase
         $this->assertSame(0, $settlement->total);
         $this->assertSame([], $settlement->transfers);
     }
+
+    public function test_an_expense_paid_by_several_credits_each_one_what_they_put_in(): void
+    {
+        $settlement = Settlement::compute(
+            [1 => ['weight' => 100], 2 => ['weight' => 100], 3 => ['weight' => 100]],
+            [['payers' => [1 => 6000, 2 => 3000], 'cents' => 9000], ['paid_by' => 3, 'cents' => 3000]],
+        );
+
+        $this->assertSame(12000, $settlement->total);
+        $this->assertSame([1 => 6000, 2 => 3000, 3 => 3000], $settlement->paid);
+        $this->assertSame([1 => 2000, 2 => -1000, 3 => -1000], $settlement->balance);
+    }
 }

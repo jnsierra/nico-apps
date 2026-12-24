@@ -27,7 +27,7 @@ class Proposal extends Model
 
     protected $fillable = [
         'trip_id', 'participant_id', 'kind', 'happened_on', 'description', 'category',
-        'from_participant_id', 'to_participant_id', 'amount', 'split', 'notes', 'nonce',
+        'from_participant_id', 'to_participant_id', 'amount', 'split', 'payers', 'notes', 'nonce',
     ];
 
     protected $attributes = ['status' => 'pending'];
@@ -41,6 +41,7 @@ class Proposal extends Model
             'happened_on' => 'date',
             'amount' => 'decimal:2',
             'split' => 'array',
+            'payers' => 'array',
             'reviewed_at' => 'datetime',
         ];
     }
@@ -91,8 +92,12 @@ class Proposal extends Model
             }
 
             $fresh->fill(array_intersect_key($changes, array_flip([
-                'happened_on', 'description', 'category', 'from_participant_id', 'to_participant_id', 'amount', 'split', 'notes',
+                'happened_on', 'description', 'category', 'from_participant_id', 'to_participant_id', 'amount', 'split', 'payers', 'notes',
             ])));
+            // With several payers, "who paid" is whoever put in the most.
+            if ($paid = Split::parse($fresh->payers)) {
+                $fresh->from_participant_id = Split::largest($paid);
+            }
 
             $trip = $fresh->trip;
             $everyone = $trip->participants()->pluck('id')->all();
@@ -173,6 +178,6 @@ class Proposal extends Model
             'amount' => $this->amount,
             'currency' => $trip->base_currency,
             'notes' => $this->notes,
-        ], $values, SplitMode::Weights);
+        ], $values, SplitMode::Weights, $this->payers);
     }
 }

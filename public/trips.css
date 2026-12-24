@@ -97,6 +97,7 @@
 .trip-weights label { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .trip-weights label > span { min-width: 0; overflow-wrap: anywhere; }
 .trip-field.trip-weights input[type="text"] { width: 5.5rem; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.trip-field.trip-payers input[type="text"] { width: 9rem; }
 .trip-button { justify-self: start; min-height: 2.75rem; padding: 0.5rem 1.125rem; border: 1px solid var(--trip-accent); border-radius: 0.5rem; background: var(--trip-accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .trip-button:hover { background: #115e59; }
 .trip-button-quiet { min-height: 2rem; padding: 0.25rem 0.75rem; border-color: var(--trip-line); background: var(--trip-card); color: var(--trip-ink); font-size: 0.875rem; }

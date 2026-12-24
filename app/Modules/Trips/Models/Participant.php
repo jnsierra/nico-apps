@@ -48,13 +48,14 @@ class Participant extends Model
     public function hasMovements(): bool
     {
         return Expense::where('paid_by_id', $this->id)->exists()
+            || ExpensePayer::where('participant_id', $this->id)->exists()
             || ExpenseShare::where('participant_id', $this->id)->exists()
             || Payment::where('from_participant_id', $this->id)->orWhere('to_participant_id', $this->id)->exists()
             || PlannedTransfer::where('from_participant_id', $this->id)->orWhere('to_participant_id', $this->id)->exists()
             // Something of theirs waiting for approval would vanish with them.
             || Proposal::pending()->where(fn ($q) => $q->where('participant_id', $this->id)
                 ->orWhere('from_participant_id', $this->id)->orWhere('to_participant_id', $this->id)
-                ->orWhereNotNull('split->'.$this->id))->exists();
+                ->orWhereNotNull('split->'.$this->id)->orWhereNotNull('payers->'.$this->id))->exists();
     }
 
     /** The participant's own page (/p/{token}): their account, and where they report expenses. */

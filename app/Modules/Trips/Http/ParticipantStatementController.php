@@ -7,6 +7,7 @@ use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Support\ParticipantStatement;
+use App\Modules\Trips\Support\Split;
 use App\Support\Money;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
@@ -43,10 +44,13 @@ class ParticipantStatementController
         // id => trip weight in hundredths.
         $people = $trip->people()->pluck('weight', 'id')->map(fn ($weight): int => Money::scale($weight, 2))->all();
         $names = $trip->people()->pluck('name', 'id');
+        // The fund can pay, but not share.
+        $everyone = $trip->participants()->pluck('name', 'id')->all();
 
         $validator = Validator::make($request->all(), [
             'description' => ['required', 'string', 'max:120'],
-            'paid_by' => ['required', Rule::in($trip->participants()->pluck('id')->all())],
+            'paid_by' => ['required', Rule::in(array_keys($everyone))],
+            'payers' => ['nullable', 'array'],
             'category' => ['required', Rule::enum(ExpenseCategory::class)],
             'split' => ['required', 'array'],
         ] + self::common(), [
@@ -54,9 +58,26 @@ class ParticipantStatementController
         ], self::names());
 
         $cents = null;
-        $split = [];
-        $validator->after(function (Validation $v) use ($request, $participant, $people, $names, &$cents, &$split): void {
+        $split = $payers = [];
+        $validator->after(function (Validation $v) use ($request, $participant, $people, $names, $everyone, $trip, &$cents, &$split, &$payers): void {
             $cents = $this->amount($v, $request);
+
+            // What each one put in, when several paid. All blank = whoever is in "paid_by" paid it all.
+            foreach ($everyone as $id => $name) {
+                $text = ((array) $request->input('payers'))[$id] ?? null;
+                if (blank($text)) {
+                    continue;
+                }
+                $put = is_string($text) ? Money::parseLocal($text) : null;
+                if ($put === null) {
+                    $v->errors()->add('payers', "No entendí cuánto puso {$name}. Escríbelo solo con números, por ejemplo 60000 o 60.000,50.");
+                } elseif ($put > 0) {
+                    $payers[$id] = $put;
+                }
+            }
+            if ($payers !== [] && $cents !== null && ! $v->errors()->has('payers') && array_sum($payers) !== $cents) {
+                $v->errors()->add('payers', Split::payersMismatch(array_sum($payers), $cents, $trip->base_currency));
+            }
 
             // Only the trip's people are read: the fund and ids from elsewhere never enter a split.
             foreach (array_keys($people) as $id) {
@@ -87,7 +108,8 @@ class ParticipantStatementController
             'happened_on' => $request->input('happened_on'),
             'description' => trim($request->input('description')),
             'category' => $request->input('category'),
-            'from_participant_id' => (int) $request->input('paid_by'),
+            'from_participant_id' => $payers === [] ? (int) $request->input('paid_by') : Split::largest($payers),
+            'payers' => count($payers) > 1 ? array_map(Money::fromCents(...), $payers) : null,
             'amount' => Money::fromCents($cents),
             // Nobody changed anything = plain "everybody".
             'split' => $split == $people ? null : array_map(Money::fromCents(...), $split),
@@ -162,7 +184,7 @@ class ParticipantStatementController
     private static function names(): array
     {
         return [
-            'description' => 'descripción', 'paid_by' => 'quién pagó', 'category' => 'categoría', 'split' => 'entre quiénes',
+            'description' => 'descripción', 'paid_by' => 'quién pagó', 'payers' => 'cuánto puso cada uno', 'category' => 'categoría', 'split' => 'entre quiénes',
             'happened_on' => 'fecha', 'amount' => 'valor', 'notes' => 'nota', 'to' => 'a quién', 'nonce' => 'formulario',
         ];
     }

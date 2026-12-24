@@ -5,6 +5,7 @@ namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
+use App\Modules\Trips\Filament\Support\PayersField;
 use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
 use App\Modules\Trips\Support\ParticipantStatement;
@@ -74,7 +75,7 @@ class ProposalsRelationManager extends RelationManager
                         : (string) $record->description)
                     ->description(fn (Proposal $record): string => $record->kind === ProposalKind::Payment
                         ? 'Dice que ya pagó'
-                        : "Pagó {$record->from->name} · ".ParticipantStatement::among($record->split, $names)),
+                        : 'Pagó '.ParticipantStatement::paidBy($record, $names).' · '.ParticipantStatement::among($record->split, $names)),
                 TextColumn::make('participant.name')->label('Lo envió')
                     ->description(fn (Proposal $record): ?string => $record->notes),
                 TextColumn::make('happened_on')->label('Fecha')->date('j M Y'),
@@ -98,12 +99,12 @@ class ProposalsRelationManager extends RelationManager
                         'split' => $trip->people()->pluck('weight', 'id')
                             ->map(fn ($weight, $id) => (float) ($record->split === null ? $weight : ($record->split[$id] ?? 0)))->all(),
                         'notes' => $record->notes,
-                    ])
+                    ] + PayersField::state($record->payers ?? []))
                     ->schema(fn (Proposal $record): array => $record->kind === ProposalKind::Payment
                         ? self::paymentFields($trip, $record)
                         : self::expenseFields($trip))
                     ->action(function (Proposal $record, array $data): void {
-                        self::approve($record, $data);
+                        self::approve($record, $record->kind === ProposalKind::Expense ? ['payers' => PayersField::values($data)] + $data : $data);
                     }),
                 Action::make('reject')
                     ->label('Rechazar')->icon(Heroicon::OutlinedXMark)->color('danger')
@@ -144,7 +145,7 @@ class ProposalsRelationManager extends RelationManager
             MoneyInput::make('amount', $trip->base_currency)->label("Valor ({$trip->base_currency})")->required()->minValue(0.01),
             DatePicker::make('happened_on')->label('Fecha')->required(),
             Select::make('category')->label('Categoría')->options(ExpenseCategory::class)->required(),
-            Select::make('from_participant_id')->label('Quién pagó')->options($trip->participants()->pluck('name', 'id'))->required(),
+            ...PayersField::make('from_participant_id', 'Quién pagó', $trip->participants()->pluck('name', 'id')->all(), fn (): string => $trip->base_currency),
             Section::make('Personas por las que paga cada uno')
                 ->description('En este gasto. 0 o vacío = no participa. Para valores o porcentajes, edita el gasto después de aprobarlo.')
                 ->compact()->columns(2)
