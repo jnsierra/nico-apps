@@ -1,5 +1,6 @@
 <x-filament-panels::page>
     <div class="trip-summary">
+        @include('accounts._crossing', ['crossing' => $crossing])
         @foreach ($summary->warnings as $warning)
             <p class="trip-notice"><span>{{ $warning }}</span></p>
         @endforeach
@@ -97,7 +98,9 @@
                                 </div>
                                 <div class="trip-row-side">
                                     <span class="trip-amount">{{ $payment['amount'] }}</span>
-                                    <span class="trip-row-actions">{{ ($this->removePaymentAction)(['payment' => $payment['id']]) }}</span>
+                                    @if (! $payment['crossed'])
+                                        <span class="trip-row-actions">{{ ($this->removePaymentAction)(['payment' => $payment['id']]) }}</span>
+                                    @endif
                                 </div>
                             </li>
                         @endforeach

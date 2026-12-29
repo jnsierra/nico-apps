@@ -50,6 +50,8 @@ class AppPanelProvider extends PanelProvider
             ->discoverResources(in: app_path('Modules/Dining/Filament/Resources'), for: 'App\Modules\Dining\Filament\Resources')
             ->discoverResources(in: app_path('Modules/Budget/Filament/Resources'), for: 'App\Modules\Budget\Filament\Resources')
             ->discoverPages(in: app_path('Modules/Budget/Filament/Pages'), for: 'App\Modules\Budget\Filament\Pages')
+            ->discoverResources(in: app_path('Modules/Crossings/Filament/Resources'), for: 'App\Modules\Crossings\Filament\Resources')
+            ->discoverPages(in: app_path('Modules/Crossings/Filament/Pages'), for: 'App\Modules\Crossings\Filament\Pages')
             ->pages([
                 Dashboard::class,
             ])

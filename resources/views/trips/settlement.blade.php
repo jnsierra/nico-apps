@@ -1,5 +1,6 @@
 <x-filament-panels::page>
     <div class="trip-summary">
+        @include('accounts._crossing', ['crossing' => $crossing])
         @if ($summary->pendingProposals)
             <p class="trip-notice">
                 <span>{{ $summary->pendingProposals === 1 ? 'Hay 1 movimiento enviado por un participante' : "Hay {$summary->pendingProposals} movimientos enviados por participantes" }} por aprobar. Todavía no está en las cuentas.</span>

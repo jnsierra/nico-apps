@@ -112,8 +112,9 @@ final class ParticipantStatement
             $gave = $payment->from_participant_id === $id;
             $movements[] = [
                 'on' => $payment->paid_on,
-                'title' => $gave ? 'Le pagaste a '.$names[$payment->to_participant_id] : 'Te pagó '.$names[$payment->from_participant_id],
-                'detail' => $date($payment->paid_on).' · pago',
+                'title' => $payment->crossing_id ? 'Cruce de cuentas con '.$names[$gave ? $payment->to_participant_id : $payment->from_participant_id]
+                    : ($gave ? 'Le pagaste a '.$names[$payment->to_participant_id] : 'Te pagó '.$names[$payment->from_participant_id]),
+                'detail' => $date($payment->paid_on).($payment->crossing_id ? ' · se saldó junto con otros eventos' : ' · pago'),
                 'amount' => $money(Money::toCents($payment->amount)),
             ];
         }

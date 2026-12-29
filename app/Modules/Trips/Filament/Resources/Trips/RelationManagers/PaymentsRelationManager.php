@@ -82,8 +82,9 @@ class PaymentsRelationManager extends RelationManager
                     ->disabled(fn (): bool => $trip->participants()->count() < 2),
             ])
             ->recordActions([
-                EditAction::make()->iconButton(),
-                DeleteAction::make()->iconButton(),
+                // What a crossing wrote is undone from the crossing, all of it at once.
+                EditAction::make()->iconButton()->visible(fn (Payment $record): bool => ! $record->crossing_id),
+                DeleteAction::make()->iconButton()->visible(fn (Payment $record): bool => ! $record->crossing_id),
             ])
             ->emptyStateHeading('Sin pagos')
             ->emptyStateDescription('Cuando alguien le devuelva plata a otro, regístralo aquí o desde la liquidación.');

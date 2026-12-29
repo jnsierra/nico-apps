@@ -12,7 +12,9 @@ use App\Modules\Trips\Models\PlannedTransfer;
 use App\Modules\Trips\Models\Trip;
 use App\Modules\Trips\Support\AccountAsOf;
 use App\Modules\Trips\Support\Split;
+use App\Modules\Trips\Support\TripEvents;
 use App\Modules\Trips\Support\TripSummary;
+use App\Support\Accounts\GeneralAccounts;
 use App\Support\Money;
 use BackedEnum;
 use Closure;
@@ -80,7 +82,11 @@ class TripSettlement extends Page
 
     protected function getViewData(): array
     {
-        return ['summary' => TripSummary::for($this->trip()), 'accountAsOf' => AccountAsOf::for($this->trip(), $this->asOf)];
+        return [
+            'summary' => TripSummary::for($this->trip()),
+            'accountAsOf' => AccountAsOf::for($this->trip(), $this->asOf),
+            'crossing' => app(GeneralAccounts::class)->openCrossing(TripEvents::KEY, $this->trip()->id),
+        ];
     }
 
     /** Button next to each suggested transfer; opens with payer, receiver and amount already filled in. */

@@ -8,6 +8,8 @@ use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Support\AccountAsOf;
 use App\Modules\Trips\Support\ParticipantStatement;
 use App\Modules\Trips\Support\Split;
+use App\Modules\Trips\Support\TripEvents;
+use App\Support\Accounts\GeneralAccounts;
 use App\Support\Money;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
@@ -36,6 +38,8 @@ class ParticipantStatementController
             ->view('trips.statement', [
                 'statement' => ParticipantStatement::for($participant),
                 'asOf' => AccountAsOf::for($participant->trip, $request->query('corte')),
+                'general' => app(GeneralAccounts::class)->forMember(TripEvents::KEY, $participant->id),
+                'crossing' => app(GeneralAccounts::class)->openCrossing(TripEvents::KEY, $participant->trip_id),
             ])
             ->header('X-Robots-Tag', 'noindex, nofollow')
             ->header('Cache-Control', 'no-store, private')

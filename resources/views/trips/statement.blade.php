@@ -59,6 +59,9 @@
 
         <section class="trip-card" id="pagos">
             <h2>Lo que te toca</h2>
+            @if ($crossing)
+                <p class="trip-notice"><span>Este {{ $trip->kind->noun() }} se está cruzando con otros. No pagues estas líneas: paga lo que dice {{ $general ? '«Tu cuenta general»' : 'quien lleva las cuentas' }}. Quedan en ceros cuando todos hayan pagado.</span></p>
+            @endif
             @if ($paymentErrors->any())
                 <ul class="trip-errors" role="alert">
                     @foreach ($paymentErrors->all() as $message)
@@ -83,7 +86,7 @@
                             <div class="trip-row-side">
                                 <span class="trip-amount">{{ $line['amount'] }}</span>
                             </div>
-                            @if ($line['out'] && ! $line['notice'] && $statement->canSend)
+                            @if ($line['out'] && ! $line['notice'] && $statement->canSend && ! $crossing)
                                 @php($retry = $paymentErrors->any() && (int) old('to') === $line['other_id'])
                                 <details class="trip-disclose" @if ($retry) open @endif>
                                     <summary>Ya pagué</summary>
@@ -117,6 +120,10 @@
                 <p class="trip-empty">No tienes pagos pendientes con nadie.</p>
             @endif
         </section>
+
+        @if ($general)
+            @include('accounts._general', ['general' => $general, 'current' => 'trip:'.$trip->id])
+        @endif
 
         <section class="trip-card" id="corte">
             <h2>Tu cuenta por fecha</h2>

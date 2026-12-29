@@ -2,6 +2,11 @@
 
 namespace App\Providers;
 
+use App\Modules\Crossings\Support\PersonAccounts;
+use App\Modules\Dining\Support\DiningEvents;
+use App\Modules\Trips\Support\TripEvents;
+use App\Support\Accounts\EventSources;
+use App\Support\Accounts\GeneralAccounts;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -14,7 +19,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // The modules with events, and who adds them up per person. Here because no module knows another.
+        $this->app->bind(EventSources::class, fn (): EventSources => new EventSources([new TripEvents, new DiningEvents]));
+        $this->app->bind(GeneralAccounts::class, PersonAccounts::class);
     }
 
     /**

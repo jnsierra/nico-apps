@@ -16,7 +16,7 @@ final class BillSummary
      * @param  list<array{id: int, name: string, pays: bool, due: string, detail: list<string>, link: ?string, moved: list<string>, balance_cents: int, balance: string}>  $rows
      * @param  list<array{id: int, text: string, amount: ?string, active: bool}>  $covers
      * @param  list<array{id: int, text: string, active: bool}>  $links  who puts up the money for whom; id = who is paid for
-     * @param  list<array{id: int, text: string, about: string, amount: string}>  $payments
+     * @param  list<array{id: int, text: string, about: string, amount: string, crossed: bool}>  $payments  crossed: written by a crossing, and only undone there
      * @param  list<array{from_id: int, to_id: int, from: string, to: string, cents: int, amount: string}>  $transfers  to_id 0 = the restaurant
      * @param  list<array{description: string, owners: string, amount: string, orphan: bool}>  $items  the invoice, on an itemized bill
      * @param  list<string>  $warnings
@@ -140,6 +140,7 @@ final class BillSummary
             'text' => $names[$payment->diner_id].($payment->to_diner_id ? ' le dio a '.$names[$payment->to_diner_id] : ' pagó al restaurante'),
             'about' => $payment->paid_on->translatedFormat('j M Y').($payment->note ? ' · '.$payment->note : ''),
             'amount' => $money(Money::toCents($payment->amount)),
+            'crossed' => (bool) $payment->crossing_id,
         ])->all();
 
         $transfers = array_map(fn (array $line): array => [

@@ -1,9 +1,9 @@
 # Nico Apps
 
 Apps personales para el día a día, todas dentro de **una sola instalación de Laravel 13**: un login, una
-base de datos, un despliegue. Hoy son tres: **Viajes** (gastos compartidos y liquidación, al estilo
-Splitwise), **Restaurante** (repartir una cuenta entre comensales) y **Presupuesto** (presupuesto mensual del
-hogar y gastos reales).
+base de datos, un despliegue. Hoy son cuatro: **Viajes** (gastos compartidos y liquidación, al estilo
+Splitwise), **Restaurante** (repartir una cuenta entre comensales), **Presupuesto** (presupuesto mensual del
+hogar y gastos reales) y **Cruces** (saldar varios viajes, eventos y cuentas juntos).
 Detalle técnico (estructura, datos, cálculo, despliegue, decisiones): [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Se monta igual que el proyecto hermano `../quantico` (Laravel + Filament + Sail en local, Hostinger compartido
@@ -36,8 +36,11 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   una fecha, en la liquidación y en el enlace personal (hecho y publicado, 2026-12-24).
 - **Viajes y eventos (hecho y publicado, 2026-12-29):** el mismo módulo lleva un evento (una cena, una
   fiesta): tipo Viaje / Evento, una sola fecha y categorías propias.
-- **Una persona paga por otras, en Viajes y Restaurante (hecho, sin publicar, 2026-12-29):** cada quien
+- **Una persona paga por otras, en Viajes y Restaurante (hecho y publicado, 2026-12-29):** cada quien
   conserva lo que le toca, pero uno pone la plata de varios.
+- **Cruce de cuentas (hecho y publicado, 2026-12-29):** quién es cada participante en cada evento
+  (`/cruces/participantes`), cruces de varios eventos con las menos transferencias posibles, y la cuenta general
+  de cada persona en su enlace `/p/{token}` y en uno propio, `/g/{token}`.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -66,10 +69,10 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - **Cada app es un módulo** en `app/Modules/<Nombre>/` (namespace `App\Modules\<Nombre>`) con sus
   `Models/`, `Enums/`, `Support/`, `Http/` y `Filament/Resources/`. Sus tablas llevan prefijo (`trip_…`),
   sus vistas van en `resources/views/<módulo>/` y sus migraciones en `database/migrations/`.
-  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money`, `Allocation` y `PayerLinks`). Un módulo no importa
+  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money`, `Allocation`, `PayerLinks` y `Accounts/`). Un módulo no importa
   clases de otro.
 - Módulos y prefijos: `Trips` (`trip_…`, `/viajes`), `Dining` (`dining_…`, `/cuentas`), `Budget`
-  (`budget_…`, `/presupuesto`).
+  (`budget_…`, `/presupuesto`), `Crossings` (`crossing_…`, `/cruces`).
 - Una app nueva se registra en `AppPanelProvider` con su propio `discoverResources(...)` (y `discoverPages`
   si tiene páginas sueltas). Una app de una sola pantalla va directo en el menú; una con varias, en su
   `navigationGroup` (hoy: «Presupuesto»).
@@ -98,6 +101,13 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - «Nicolás paga por Diana» es `paid_by_id` (Viajes y Restaurante) y se lee siempre con `payerLinks()`, que
   descarta lo que no vale; nunca directo de la columna para calcular. Solo cambia quién le paga a quién
   (`PayerLinks`), nunca cuotas ni saldos. No es una cobertura (`dining_covers`), que sí mueve lo que le toca.
+- Cruces lee los eventos solo por `App\Support\Accounts\EventSource` (`TripEvents`, `DiningEvents`), y Viajes y
+  Restaurante le preguntan solo por `GeneralAccounts`; las clases se conectan en `AppServiceProvider`. Un módulo
+  nuevo con saldos entre personas entra al cruce implementando `EventSource`.
+- Cruces: mientras un cruce está abierto no escribe nada en sus eventos; al pagarse todo, `closeIfSettled()`
+  escribe en cada uno los pagos que lo dejan en ceros, con `crossing_id`. Esos pagos no son plata que se movió
+  (la real está en `crossing_payments`) y solo se deshacen con «Reabrir», nunca uno por uno.
+- Cruces: «a quién le paga» (`crossing_choices`) se guarda sin valor; cuánto lo calcula `CrossingPlan` (puro).
 - Presupuesto: el ingreso de una persona es la suma de sus `budget_incomes` (`Person::incomeCents()`), cada
   uno en su moneda y pasado a pesos con su tasa (`base_amount`). La tasa se escribe a mano en un
   `MoneyInput` y es una sola para todos los meses. «Ahorro» es un tipo de ítem (`ItemKind::Savings`), no
@@ -130,7 +140,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   (corre solo tras `composer install/update` en local) y **van en git**: el servidor no puede generarlos.
   No editarlos a mano; tras actualizar Filament, commitear lo que cambie ahí.
 - Lo único público es lo que un módulo enruta en `routes/web.php`. Hoy: `/v/{token}` (resumen de un viaje,
-  solo lectura), `/p/{token}` (cuenta de un participante, con formularios) y `/h/{token}` (el mes del
+  solo lectura), `/p/{token}` (cuenta de un participante, con formularios), `/g/{token}` (cuenta general de una
+  persona, solo lectura) y `/h/{token}` (el mes del
   presupuesto para una persona del hogar, con formulario de gastos). Llevan `noindex`, no muestran
   las notas que el dueño escribe en el panel, y **nunca escriben en las cuentas**: lo que llega por un
   formulario público es una fila de `trip_proposals` o `budget_proposals` hasta que el dueño la aprueba.

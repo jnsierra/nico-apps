@@ -4,7 +4,7 @@
 
 Nico Apps es un solo sitio Laravel que aloja varias apps personales. Todo vive detrás de un inicio de sesión
 con un único usuario; cada app es un **módulo** que aporta sus tablas, sus pantallas del panel y, si lo
-necesita, alguna página pública. Hoy hay tres módulos: **Viajes**, **Restaurante** y **Presupuesto**.
+necesita, alguna página pública. Hoy hay cuatro módulos: **Viajes**, **Restaurante**, **Presupuesto** y **Cruces**.
 
 | Pieza | Versión / elección | Por qué |
 |---|---|---|
@@ -70,6 +70,18 @@ app/
     Filament/Resources/{Expenses,Proposals,Items,Categories,People,Members}/  una tabla con formulario en ventana cada una
     Filament/Support/OwnerField.php      el campo y el filtro "De quién es" (una persona o todos)
     Filament/Support/ImportAction.php    el botón «Importar» de gastos y de presupuesto
+  Modules/Crossings/                     cruce de cuentas entre eventos (namespace App\Modules\Crossings)
+    Models/{Person,Member}.php           la misma persona en varios eventos; quién es cada participante
+    Models/{Crossing,CrossingEvent}.php  un cruce y sus eventos; closeIfSettled(), reopen()
+    Models/{Choice,Payment}.php          a quién le paga alguien (sin valor); plata que se movió
+    Support/CrossingPlan.php             quién le paga a quién, con las menos transferencias (puro, sin BD)
+    Support/CrossingAccounts.php         saldos de un cruce, leídos de sus eventos
+    Support/PersonAccounts.php           la cuenta general de una persona; implementa GeneralAccounts
+    Support/Mapping.php                  guardar quién es quién, y proponerlo por nombre
+    Http/PersonLinkController.php        /g/{token}
+    Filament/Pages/MappingPage.php       /cruces/participantes
+    Filament/Resources/{Crossings,People}/  cruces; personas, su saldo y su enlace
+  Support/Accounts/                      cómo se hablan Cruces y los módulos con eventos (interfaces y datos)
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
   Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
   Support/PayerLinks.php                 una persona pone la plata de otras: quién trata con quién (compartido)
@@ -163,6 +175,9 @@ el mismo usuario.
 | `/presupuesto/por-aprobar` | Gastos enviados desde un enlace personal: aprobar o no | Sesión |
 | `/h/{token}?mes=2026-06` | Resumen del mes del hogar y sus gastos, solo lectura | Quien tenga el enlace de esa persona |
 | `POST /h/{token}/gastos`, `/retirar/{id}` | Enviar un gasto por aprobar, o retirarlo | Ídem (sin CSRF, 10/min por enlace) |
+| `/cruces`, `/cruces/{id}/cuentas` | Cruces; quién le paga a quién en uno | Sesión |
+| `/cruces/participantes`, `/cruces/personas` | Quién es quién en cada evento; personas y su saldo general | Sesión |
+| `/g/{token}` | Cuenta general de una persona, solo lectura | Quien tenga el enlace de esa persona |
 | `/up` | Estado de la app (Laravel) | Público |
 
 ## Viajes
@@ -583,7 +598,7 @@ primero sus pagos.
   - **Quién paga por quién**: los enlaces, con «Enlazar» (quién paga y por quiénes) y «Quitar»;
   - **Quién cubre a quién** y el texto para copiar al chat del grupo, que con pagos incluye cómo queda
     cada uno y lo pendiente.
-- No hay página pública ni enlace: el reparto se comparte copiando el texto.
+- El reparto se comparte copiando el texto. Un comensal ve su saldo en el enlace general de su persona (ver "Cruces").
 
 ## Presupuesto
 
@@ -754,6 +769,51 @@ hace falta ninguna librería ni guardar archivos en el servidor.
 - **Todo o nada**: si una fila no se entiende, no se importa ninguna y el formulario dice cuáles y por qué.
 - Pegar dos veces duplica: no hay forma segura de reconocer un gasto repetido.
 
+## Cruces
+
+Salda varios eventos (viajes, eventos y cuentas de restaurante) a la vez: los saldos de cada persona se suman
+entre todos y cada quien hace, si se puede, una sola transferencia a una sola persona.
+
+### Quién es quién
+
+Los participantes de un viaje y los comensales son nombres sueltos en cada evento. `crossing_people` es la persona
+y `crossing_members` dice quién es ella en cada uno (`source` + `event_id` + `member_id`, sin llave foránea porque
+las tablas son de otros módulos: lo que ya no existe se ignora al leer). Se llena a mano por evento o con «Mapear por
+nombre», que no distingue tildes ni mayúsculas. El fondo común se asigna a quien guarda la plata, y nunca solo.
+
+### Cómo se hablan los módulos
+
+`EventSource` es lo que un módulo con eventos ofrece: sus saldos (`EventAccount`), escribir los pagos que dejan un
+evento en ceros y quitarlos. `GeneralAccounts` es lo que un módulo puede preguntar: la cuenta general de un
+participante y si un evento está en un cruce abierto. `AppServiceProvider` conecta las clases.
+
+### Un cruce
+
+1. **Qué entra:** eventos que no estén en ceros, en la misma moneda y que no estén en otro cruce abierto. Una cuenta de
+   restaurante entra cuando cuadra y el restaurante ya está pago: antes, parte de la deuda es con el restaurante.
+2. **Abierto:** no cambia nada en los eventos. Los saldos se leen de ellos en cada carga, así que un gasto nuevo
+   mueve el cruce. Si un participante con saldo no está mapeado, no se sugiere ningún pago hasta resolverlo.
+3. **Quién le paga a quién** (`CrossingPlan`): quien tiene una elección (`crossing_choices`) le da a esa persona todo lo que
+   debe, y si es de más ella pasa el resto. Los demás, de mayor a menor deuda, le pagan a quien le deban el valor
+   más cercano que alcance; solo si a nadie le deben tanto se parte la deuda.
+4. **Pagos:** la plata real se registra en `crossing_payments`, y pesa en la cuenta general desde ese momento.
+5. **Cierre:** con el último pago (o con un botón, si los saldos se cancelan solos) cada evento recibe los pagos de su
+   propia liquidación, marcados con `crossing_id`, y queda en ceros con la fecha del último pago. No se pueden
+   editar ni borrar desde el evento. «Reabrir» los quita todos y conserva los pagos del cruce; los ajustes a mano
+   de un viaje que se gastaron al cerrar no vuelven.
+6. **Cerrado:** muestra lo que se saldó, leído de esos pagos: lo que pase después en un evento no lo cambia.
+
+«Una persona paga por otras» no se aplica en un cruce: cada quien responde por su propio saldo. Si uno va a poner la
+plata de otro, se dice con «Cambiar a quién».
+
+### Enlaces
+
+- `/p/{token}` agrega «Tu cuenta general»: el total, a quién le paga en los cruces abiertos y su saldo en los otros
+  eventos. Solo sale si ese participante está mapeado. Mientras el viaje esté en un cruce, sus líneas no ofrecen
+  «Ya pagué», para que nadie pague dos veces.
+- `/g/{token}` (`crossing_people.access_token`) es lo mismo para una persona, con todos sus eventos, y sirve para quien
+  solo ha estado en restaurantes. Solo lectura, con las mismas reglas de los demás enlaces.
+
 ## Acceso
 
 Un solo usuario en `users`, sin registro, roles ni recuperación de contraseña: se crea o se le cambia la
@@ -827,5 +887,7 @@ dibujado en línea en vez del `ui-avatars.com` que Filament usa por defecto.
   `MoneyStateCast` le da al formulario el decimal plano, pasando por centavos enteros. Así las reglas, los
   campos en vivo y el guardado no cambiaron. Tres dígitos después de un punto son miles
   (`Money::parseLocal()`), igual que en las páginas públicas.
+- **Cruces: los eventos quedan en ceros cuando todos pagan**, no al crear el cruce, y nadie hace de puente: cada
+  quien le paga directo a alguien a quien le deben.
 - **MariaDB en local**, no MySQL, para igualar al hosting. **Zona horaria `America/Bogota`** (Colombia no
   tiene horario de verano): fechas guardadas en hora local.

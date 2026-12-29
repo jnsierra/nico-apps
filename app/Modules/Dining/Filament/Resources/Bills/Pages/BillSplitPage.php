@@ -8,6 +8,8 @@ use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Cover;
 use App\Modules\Dining\Models\Diner;
 use App\Modules\Dining\Support\BillSummary;
+use App\Modules\Dining\Support\DiningEvents;
+use App\Support\Accounts\GeneralAccounts;
 use App\Support\Allocation;
 use App\Support\Money;
 use BackedEnum;
@@ -67,7 +69,11 @@ class BillSplitPage extends Page
 
     protected function getViewData(): array
     {
-        return ['summary' => BillSummary::for($this->bill()), 'itemsUrl' => BillResource::getUrl('edit', ['record' => $this->bill()])];
+        return [
+            'summary' => BillSummary::for($this->bill()),
+            'itemsUrl' => BillResource::getUrl('edit', ['record' => $this->bill()]),
+            'crossing' => app(GeneralAccounts::class)->openCrossing(DiningEvents::KEY, $this->bill()->id),
+        ];
     }
 
     /** id => name of the diners who pay: the only ones who can take over somebody else's part. */
@@ -300,7 +306,7 @@ class BillSplitPage extends Page
             ->modalHeading('Quitar este pago')
             ->modalDescription('Las cuentas vuelven a quedar como si esa plata no se hubiera movido.')
             ->modalSubmitActionLabel('Quitar')
-            ->action(fn (array $arguments) => $this->bill()->payments()->whereKey($arguments['payment'] ?? null)->delete());
+            ->action(fn (array $arguments) => $this->bill()->payments()->whereNull('crossing_id')->whereKey($arguments['payment'] ?? null)->delete());
     }
 
     /** id => name of everybody at the table: anybody can put money up, even who does not pay a part. */

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Budget\Http\HouseholdLinkController;
+use App\Modules\Crossings\Http\PersonLinkController;
 use App\Modules\Trips\Http\ParticipantStatementController;
 use App\Modules\Trips\Http\TripShareController;
 use Illuminate\Support\Facades\Route;
@@ -36,3 +37,9 @@ Route::prefix('h/{token}')->where(['token' => '[A-Za-z0-9]{40}', 'proposal' => '
             Route::post('retirar/{proposal}', 'withdraw')->name('.withdraw');
         });
     });
+
+// Crossings: one person's account across every event, read-only.
+Route::get('g/{token}', PersonLinkController::class)
+    ->where('token', '[A-Za-z0-9]{40}')
+    ->middleware('throttle:30,1')
+    ->name('crossings.link');
