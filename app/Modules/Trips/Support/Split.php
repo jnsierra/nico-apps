@@ -69,13 +69,13 @@ final class Split
     /**
      * Splits money one person hands over among the people it is owed to. Follows the lines of the
      * settlement where that person pays first, then anybody else who is still owed, each up to what
-     * they are owed. What nobody is owed stays unassigned.
+     * they are owed (somebody with a link is owed through whoever pays for them). What nobody is owed stays unassigned.
      *
      * @return array<int, int> receiver id => cents
      */
     public static function amongCreditors(int $cents, int $from, Settlement $settlement): array
     {
-        $open = $settlement->balance;
+        $open = $settlement->groupedBalance();
         unset($open[$from]);
         $given = [];
 

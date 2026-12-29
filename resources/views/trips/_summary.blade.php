@@ -19,10 +19,12 @@
 <section class="trip-card">
     <h2>Quién le paga a quién</h2>
     @if ($page && $summary->transfers)
-        <p class="trip-muted">Se calcula solo. Con «Ajustar» cambias una línea; con «Editar tabla», todas a la vez. Lo demás se recalcula.</p>
+        <p class="trip-muted">Se calcula solo. Con «Ajustar» cambias una línea{{ $summary->hasTable ? '; con «Editar tabla», todas a la vez' : '' }}. Lo demás se recalcula.</p>
         <div class="trip-card-actions">
-            {{ $page->editTableAction }}
             {{-- Rendered straight in Blade, an action ignores its own visible(): check here. --}}
+            @if ($summary->hasTable)
+                {{ $page->editTableAction }}
+            @endif
             @if ($summary->hasAdjustments)
                 {{ $page->resetAllTransfersAction }}
             @endif
@@ -87,6 +89,9 @@
                                 · pagos {{ $row['settled'] }}
                             @endif
                         </span>
+                        @if ($row['link'])
+                            <span class="trip-moved">{{ $row['link'] }}</span>
+                        @endif
                     </div>
                     <div class="trip-row-side">
                         @if ($row['cents'] > 0)

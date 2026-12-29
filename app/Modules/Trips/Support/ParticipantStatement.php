@@ -8,12 +8,13 @@ use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Money;
+use App\Support\PayerLinks;
 
 /** Everything a participant's own page (/p/{token}) shows, already formatted. */
 final class ParticipantStatement
 {
     /**
-     * @param  array{cents: int, amount: string, paid: string, share: string, sent: string, received: string}  $account
+     * @param  array{cents: int, amount: string, paid: string, share: string, sent: string, received: string, link: ?string}  $account
      * @param  list<array{out: bool, other_id: int, other: string, amount: string, plain: string, notice: bool}>  $lines  settlement transfers this participant is part of
      * @param  list<array{id: int, pending: bool, title: string, detail: string, amount: string, review_note: ?string}>  $sent  what they reported: waiting or rejected
      * @param  list<array{title: string, detail: string, amount: string}>  $movements  expenses they paid and payments they made or got
@@ -51,6 +52,7 @@ final class ParticipantStatement
             'share' => $money($settlement->share[$id]),
             'sent' => $money($settlement->sent[$id]),
             'received' => $money($settlement->received[$id]),
+            'link' => PayerLinks::note($id, $settlement->links, $settlement->share, $names->all(), $money, 'Respondes por', 'lo tuyo'),
         ];
 
         $lines = [];

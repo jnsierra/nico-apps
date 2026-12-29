@@ -4,6 +4,7 @@ namespace App\Modules\Trips\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 /** A name inside a trip. Participants never log in. */
@@ -11,7 +12,7 @@ class Participant extends Model
 {
     protected $table = 'trip_participants';
 
-    protected $fillable = ['trip_id', 'name', 'weight', 'is_me', 'is_fund', 'sort_order'];
+    protected $fillable = ['trip_id', 'name', 'weight', 'is_me', 'is_fund', 'sort_order', 'paid_by_id'];
 
     protected $hidden = ['access_token'];
 
@@ -42,6 +43,18 @@ class Participant extends Model
     public function trip(): BelongsTo
     {
         return $this->belongsTo(Trip::class);
+    }
+
+    /** Who puts up the money for this one; null = themselves. See PayerLinks. */
+    public function paidBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'paid_by_id');
+    }
+
+    /** Who this one puts up the money for. */
+    public function paysFor(): HasMany
+    {
+        return $this->hasMany(self::class, 'paid_by_id');
     }
 
     /** With expenses, shares or payments the participant cannot be deleted (the balances would break). */

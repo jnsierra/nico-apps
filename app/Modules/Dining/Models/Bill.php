@@ -6,6 +6,7 @@ use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Support\BillAccounts;
 use App\Modules\Dining\Support\BillSplit;
 use App\Support\Money;
+use App\Support\PayerLinks;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -99,6 +100,13 @@ class Bill extends Model
             $this->payments->map(fn (Payment $payment): array => [
                 'from' => $payment->diner_id, 'to' => $payment->to_diner_id, 'cents' => Money::toCents($payment->amount),
             ])->all(),
+            $this->payerLinks(),
         );
+    }
+
+    /** @return array<int, int> diner id => who puts up the money for them; only among those who pay */
+    public function payerLinks(): array
+    {
+        return PayerLinks::valid($this->diners->where('pays', true)->pluck('paid_by_id', 'id')->all());
     }
 }

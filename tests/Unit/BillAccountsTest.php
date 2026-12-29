@@ -136,4 +136,50 @@ class BillAccountsTest extends TestCase
             }
         }
     }
+
+    public function test_one_diner_puts_up_the_money_of_another(): void
+    {
+        // $ 400.000: 1 and 2 owe $ 100.000 each, 3 owes $ 200.000. 1 pays for 2.
+        $due = [1 => 10000000, 2 => 10000000, 3 => 20000000];
+        $accounts = BillAccounts::compute(40000000, $due, [], [2 => 1]);
+
+        $this->assertSame([1 => -10000000, 2 => -10000000, 3 => -20000000], self::balances($accounts), 'A link changes no balance.');
+        $this->assertSame([self::pay(1, self::R, 20000000), self::pay(3, self::R, 20000000), self::pay(2, 1, 10000000)], $accounts->transfers);
+
+        // 1 pays the whole bill.
+        $accounts = BillAccounts::compute(40000000, $due, [self::pay(1, null, 40000000)], [2 => 1]);
+        $this->assertSame([self::pay(3, 1, 20000000), self::pay(2, 1, 10000000)], $accounts->transfers);
+
+        // 2 has given 1 a part back.
+        $accounts = BillAccounts::compute(40000000, $due, [self::pay(1, null, 40000000), self::pay(2, 1, 4000000)], [2 => 1]);
+        $this->assertSame([self::pay(3, 1, 20000000), self::pay(2, 1, 6000000)], $accounts->transfers);
+
+        // 2 paid it all instead: 3 deals with 1, who hands it over.
+        $accounts = BillAccounts::compute(40000000, $due, [self::pay(2, null, 40000000)], [2 => 1]);
+        $this->assertSame([self::pay(3, 1, 20000000), self::pay(1, 2, 30000000)], $accounts->transfers);
+    }
+
+    public function test_with_links_the_suggested_payments_still_leave_everybody_at_zero(): void
+    {
+        mt_srand(12);
+
+        for ($i = 0; $i < 300; $i++) {
+            $due = $payments = [];
+            for ($id = 1; $id <= 5; $id++) {
+                $due[$id] = mt_rand(0, 5) * 1250000;
+            }
+            for ($p = mt_rand(0, 4); $p > 0; $p--) {
+                $payments[] = self::pay(mt_rand(1, 5), mt_rand(1, 5), mt_rand(1, 40) * 250000);
+            }
+
+            $accounts = BillAccounts::compute(array_sum($due), $due, $payments, [2 => 1, 3 => 1, 5 => 4]);
+            $balances = self::balances($accounts) + [self::R => $accounts->left];
+            foreach ($accounts->transfers as $line) {
+                $this->assertGreaterThan(0, $line['cents']);
+                $balances[$line['from']] += $line['cents'];
+                $balances[$line['to']] -= $line['cents'];
+            }
+            $this->assertSame([0], array_values(array_unique($balances)));
+        }
+    }
 }

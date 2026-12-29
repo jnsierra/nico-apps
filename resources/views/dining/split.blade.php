@@ -30,6 +30,9 @@
                                 @foreach ($row['detail'] as $line)
                                     <span class="trip-muted">{{ $line }}</span>
                                 @endforeach
+                                @if ($row['link'])
+                                    <span class="trip-moved">{{ $row['link'] }}</span>
+                                @endif
                                 @foreach ($row['moved'] as $line)
                                     <span class="trip-moved">{{ $line }}</span>
                                 @endforeach
@@ -145,9 +148,36 @@
             </section>
         @endif
 
+        @if (count(array_filter($summary->rows, fn ($row) => $row['pays'])) >= 2 || $summary->links)
+            <section class="trip-card">
+                <h2>Quién paga por quién</h2>
+                <p class="trip-muted">Para cuando una persona pone la plata de varias. A cada una le sigue tocando lo suyo, y se lo debe a quien pagó por ella.</p>
+                @if ($summary->links)
+                    <ul class="trip-rows">
+                        @foreach ($summary->links as $link)
+                            <li class="trip-row">
+                                <div class="trip-row-main">
+                                    <span>{{ $link['text'] }}</span>
+                                    @if (! $link['active'])
+                                        <span class="trip-tag trip-tag-wait">Sin efecto</span>
+                                    @endif
+                                </div>
+                                <div class="trip-row-side">
+                                    <span class="trip-row-actions">{{ ($this->unlinkPayerAction)(['diner' => $link['id']]) }}</span>
+                                </div>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+                <div class="trip-link-actions">
+                    {{ $this->linkPayerAction }}
+                </div>
+            </section>
+        @endif
+
         <section class="trip-card">
             <h2>Quién cubre a quién</h2>
-            <p class="trip-muted">Para cuando alguien paga lo suyo y, además, toda o parte de la cuenta de otro (por ejemplo, el 50 %), o para decir quién paga lo de alguien que no paga. Uno o varios.</p>
+            <p class="trip-muted">Para invitar: alguien paga lo suyo y, además, toda o parte de la cuenta de otro (por ejemplo, el 50 %), que ya no la debe; también para decir quién paga lo de alguien que no paga. Uno o varios.</p>
             @if ($summary->covers)
                 <ul class="trip-rows">
                     @foreach ($summary->covers as $cover)

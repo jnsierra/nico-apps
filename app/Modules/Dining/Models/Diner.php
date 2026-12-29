@@ -10,7 +10,7 @@ class Diner extends Model
 {
     protected $table = 'dining_diners';
 
-    protected $fillable = ['bill_id', 'name', 'pays', 'seats', 'fixed_amount', 'sort_order'];
+    protected $fillable = ['bill_id', 'name', 'pays', 'seats', 'fixed_amount', 'sort_order', 'paid_by_id'];
 
     protected $attributes = ['pays' => true, 'seats' => 1];
 

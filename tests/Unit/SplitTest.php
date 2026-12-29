@@ -60,4 +60,16 @@ class SplitTest extends TestCase
 
         $this->assertSame([2 => 10000, 1 => 15000], Split::amongCreditors(25000, 3, $settlement));
     }
+
+    public function test_money_handed_over_goes_to_whoever_pays_for_the_creditor(): void
+    {
+        // 2 paid 900 for the three and 1 answers for 2: 3 gives their 300 to 1, never to 2.
+        $settlement = Settlement::compute(
+            [1 => ['weight' => 100], 2 => ['weight' => 100, 'paid_by' => 1], 3 => ['weight' => 100]],
+            [['paid_by' => 2, 'cents' => 90000]],
+        );
+
+        $this->assertSame([1 => 30000], Split::amongCreditors(30000, 3, $settlement));
+        $this->assertSame([2 => 60000], Split::amongCreditors(60000, 1, $settlement));
+    }
 }

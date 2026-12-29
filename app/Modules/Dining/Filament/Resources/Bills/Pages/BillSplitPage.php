@@ -139,6 +139,52 @@ class BillSplitPage extends Page
             });
     }
 
+    /**
+     * "X puts up the money for Y": what is Y's stays theirs, and they owe it to X instead of to the
+     * restaurant. Not a cover, which takes Y's part away from them.
+     */
+    public function linkPayerAction(): Action
+    {
+        return Action::make('linkPayer')
+            ->label('Enlazar')
+            ->icon(Heroicon::OutlinedLink)
+            ->modalHeading('Una persona paga por otras')
+            ->modalDescription('Quien paga pone la plata de todos los que elijas. A cada uno le sigue tocando lo suyo, y se lo debe a quien pagó por él.')
+            ->modalSubmitActionLabel('Guardar')
+            ->modalWidth('lg')
+            ->schema([
+                Select::make('payer_id')->label('Quién paga')->required()
+                    // No chains: whoever has somebody paying for them cannot pay for others.
+                    ->options(fn (): array => $this->bill()->diners()->where('pays', true)->whereNull('paid_by_id')->pluck('name', 'id')->all()),
+                Select::make('diner_ids')->label('Por quién o quiénes')->multiple()->options(fn (): array => $this->payers())->required()
+                    ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                        $chosen = array_map('intval', (array) $value);
+
+                        if (in_array((int) $get('payer_id'), $chosen, true)) {
+                            $fail('Quien paga ya pone lo suyo: quita a esa persona de la lista.');
+                        } elseif (array_diff($chosen, array_keys($this->payers()))) {
+                            $fail('Solo se puede enlazar a alguien de esta cuenta que pague.');
+                        } elseif ($busy = $this->bill()->diners()->whereIn('id', $this->bill()->diners()->whereIn('paid_by_id', $chosen)->pluck('paid_by_id'))->pluck('name')->all()) {
+                            $fail(implode(', ', $busy).' ya paga por alguien más: quita primero ese enlace.');
+                        }
+                    }),
+            ])
+            ->action(function (array $data): void {
+                $this->bill()->diners()->whereKey($data['diner_ids'])->update(['paid_by_id' => $data['payer_id']]);
+                Notification::make()->title('Guardado')->success()->send();
+            });
+    }
+
+    public function unlinkPayerAction(): Action
+    {
+        return Action::make('unlinkPayer')
+            ->label('Quitar')
+            ->icon(Heroicon::OutlinedXMark)
+            ->size('sm')
+            ->color('gray')
+            ->action(fn (array $arguments) => $this->diner($arguments)?->update(['paid_by_id' => null]));
+    }
+
     /** One diner, edited in place: whether they pay and how, without leaving the split. */
     public function editDinerAction(): Action
     {

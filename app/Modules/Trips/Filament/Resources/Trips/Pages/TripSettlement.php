@@ -248,6 +248,7 @@ class TripSettlement extends Page
 
                 return [
                     ...($grid['outside'] ? [Text::make('Ya acordado fuera de esta tabla (se mantiene y está descontado de los valores): '.implode(' · ', $grid['outside']).'.')] : []),
+                    ...($grid['linked'] ? [Text::make('Entre quien paga y las personas por las que paga (se calcula solo): '.implode(' · ', $grid['linked']).'.')] : []),
                     ...collect($grid['debtors'])->map(fn (array $debtor, int $from) => Section::make($debtor['name'].' debe '.$this->money($debtor['cents']))
                         ->compact()
                         ->columns(['default' => 2, 'sm' => 3])
@@ -318,13 +319,15 @@ class TripSettlement extends Page
      * has no box in the table. It is kept, and the amounts of the table already count it: Caro then
      * has that much more to pass on, and Dani that much less.
      *
-     * @return array{debtors: array<int, array{name: string, cents: int}>, creditors: array<int, array{name: string, cents: int}>, values: array<int, array<int, float|null>>, outside: list<string>}
+     * @return array{debtors: array<int, array{name: string, cents: int}>, creditors: array<int, array{name: string, cents: int}>, values: array<int, array<int, float|null>>, outside: list<string>, linked: list<string>}
      */
     private function grid(): array
     {
         $settlement = $this->trip()->settlement();
         $names = $this->trip()->participants()->pluck('name', 'id')->all();
-        $balance = $settlement->balance;
+        // Somebody with a link has no box: whoever pays for them answers for both.
+        $balance = $settlement->groupedBalance();
+        $head = fn (int $id): int => $settlement->links[$id] ?? $id;
         $isDebtor = fn (int $id): bool => ($balance[$id] ?? 0) < 0;
         $isCreditor = fn (int $id): bool => ($balance[$id] ?? 0) > 0;
 
@@ -332,8 +335,8 @@ class TripSettlement extends Page
         $outside = [];
         foreach ($settlement->fixed as $line) {
             if (! ($isDebtor($line['from']) && $isCreditor($line['to']))) {
-                $open[$line['from']] += $line['cents'];
-                $open[$line['to']] -= $line['cents'];
+                $open[$head($line['from'])] += $line['cents'];
+                $open[$head($line['to'])] -= $line['cents'];
                 $outside[] = $names[$line['from']].' → '.$names[$line['to']].' '.$this->money($line['cents']);
             }
         }
@@ -354,11 +357,19 @@ class TripSettlement extends Page
             }
         }
 
+        $linked = [];
+        foreach ($settlement->transfers as $line) {
+            if ($head($line['from']) === $head($line['to'])) {
+                $linked[] = $names[$line['from']].' → '.$names[$line['to']].' '.$this->money($line['cents']);
+            }
+        }
+
         return [
             'debtors' => $debtors,
             'creditors' => $creditors,
             'values' => array_map(fn (array $row): array => array_map(fn (int $c): ?float => $c > 0 ? SplitEditor::input($c) : null, $row), $cents),
             'outside' => $outside,
+            'linked' => $linked,
         ];
     }
 

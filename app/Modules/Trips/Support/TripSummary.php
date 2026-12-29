@@ -6,6 +6,7 @@ use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Money;
+use App\Support\PayerLinks;
 use Illuminate\Support\Collection;
 
 /** Everything the settlement screen and the read-only page show, already formatted. */
@@ -13,7 +14,7 @@ final class TripSummary
 {
     /**
      * @param  list<array{label: string, value: string}>  $totals
-     * @param  list<array{id: int, name: string, weight: string, is_me: bool, paid: string, share: string, settled: string, balance: string, cents: int}>  $balances
+     * @param  list<array{id: int, name: string, weight: string, is_me: bool, paid: string, share: string, settled: string, balance: string, cents: int, link: ?string}>  $balances
      * @param  list<array{id: int|null, fixed: bool, notice: bool, from_id: int, to_id: int, from: string, to: string, amount: string, cents: int}>  $transfers  fixed by hand first, then the automatic ones
      * @param  list<array{label: string, amount: string, percent: int}>  $categories
      */
@@ -30,6 +31,8 @@ final class TripSummary
         public readonly bool $hasAdjustments = false,
         /** Expenses and payments sent by participants, waiting for the owner. */
         public readonly int $pendingProposals = 0,
+        /** False when the only lines left are between somebody and whoever pays for them. */
+        public readonly bool $hasTable = false,
     ) {}
 
     public static function for(Trip $trip): self
@@ -49,6 +52,7 @@ final class TripSummary
             ['label' => 'Por pagar entre todos', 'value' => $money($settlement->pendingCents())],
         ];
 
+        $names = $participants->pluck('name', 'id')->all();
         $balances = $participants->where('is_fund', false)->map(fn ($p): array => [
             'id' => $p->id,
             'name' => $p->name,
@@ -60,6 +64,7 @@ final class TripSummary
             'settled' => $money($settlement->sent[$p->id] - $settlement->received[$p->id]),
             'balance' => $money($settlement->balance[$p->id]),
             'cents' => $settlement->balance[$p->id],
+            'link' => PayerLinks::note($p->id, $settlement->links, $settlement->share, $names, $money, 'Responde por'),
         ])->values()->all();
 
         // Payments a participant says they already made, not approved yet: "from-to" => true.
@@ -108,6 +113,6 @@ final class TripSummary
             ];
         }
 
-        return new self($trip, $totals, $balances, $transfers, $categories, $trip->payments()->exists(), $expenses, $fund, $settlement->fixed !== [], $pending->count());
+        return new self($trip, $totals, $balances, $transfers, $categories, $trip->payments()->exists(), $expenses, $fund, $settlement->fixed !== [], $pending->count(), array_filter($settlement->groupedBalance()) !== []);
     }
 }

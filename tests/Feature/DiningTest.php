@@ -712,4 +712,88 @@ class DiningTest extends TestCase
         $this->assertSame($ana->id, $this->diner($bill, 'Ana')->id);
         $this->assertSame(21000000, $bill->fresh()->split()->rows[$ana->id]['due']);
     }
+
+    // --- One diner pays for others -----------------------------------------------------------
+
+    /** Links through the form, as the owner does. */
+    private function link(Bill $bill, string $payer, array $diners)
+    {
+        return Livewire::test(BillSplitPage::class, ['record' => $bill->id])->callAction('linkPayer', [
+            'payer_id' => $this->diner($bill, $payer)->id,
+            'diner_ids' => array_map(fn (string $name): int => $this->diner($bill, $name)->id, $diners),
+        ]);
+    }
+
+    public function test_a_diner_puts_up_the_money_of_another_who_still_sees_their_part(): void
+    {
+        $bill = $this->bill();
+        $this->actingAs(User::factory()->create());
+
+        $this->link($bill, 'Ana', ['Beto'])->assertHasNoActionErrors()
+            ->assertSee('Ana paga por Beto')
+            ->assertSee(self::money('Pone $ 220.000: lo suyo y lo de Beto'))
+            ->assertSee('Lo paga Ana')
+            ->assertSee('Beto: $ 110.000 (lo paga Ana)');
+
+        [$ana, $beto, $caro] = [$this->diner($bill, 'Ana'), $this->diner($bill, 'Beto'), $this->diner($bill, 'Caro')];
+        $this->assertSame([
+            ['from' => $ana->id, 'to' => 0, 'cents' => 22000000],
+            ['from' => $caro->id, 'to' => 0, 'cents' => 11000000],
+            ['from' => $beto->id, 'to' => $ana->id, 'cents' => 11000000],
+        ], $bill->fresh()->accounts()->transfers);
+
+        // Saving the bill's data keeps the link; taking it off is one click.
+        Livewire::test(EditBill::class, ['record' => $bill->id])->call('save')->assertHasNoFormErrors();
+        $this->assertSame($ana->id, $beto->fresh()->paid_by_id);
+
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction(TestAction::make('unlinkPayer')->arguments(['diner' => $beto->id]))->assertDontSee('Ana paga por Beto');
+        $this->assertNull($beto->fresh()->paid_by_id);
+    }
+
+    public function test_a_link_must_make_sense(): void
+    {
+        $bill = $this->bill();
+        $this->actingAs(User::factory()->create());
+
+        $this->link($bill, 'Ana', ['Ana'])->assertHasActionErrors(['diner_ids']);
+        $this->link($bill, 'Ana', ['Dani'])->assertHasActionErrors(['diner_ids']);
+        $this->link($bill, 'Dani', ['Ana'])->assertHasActionErrors(['payer_id']);
+
+        $this->link($bill, 'Ana', ['Beto'])->assertHasNoActionErrors();
+        // No chains, either way round.
+        $this->link($bill, 'Beto', ['Caro'])->assertHasActionErrors(['payer_id']);
+        $this->link($bill, 'Caro', ['Ana'])->assertHasActionErrors(['diner_ids']);
+    }
+
+    public function test_a_link_without_effect_is_said_and_goes_with_whoever_paid(): void
+    {
+        $bill = $this->bill();
+        $this->actingAs(User::factory()->create());
+        $this->link($bill, 'Ana', ['Beto']);
+
+        $this->diner($bill, 'Ana')->update(['pays' => false]);
+        $this->assertSame([], $bill->fresh()->payerLinks());
+        $this->get("/cuentas/{$bill->id}")->assertSee('Ana paga por Beto')->assertSee('Sin efecto');
+
+        $this->diner($bill, 'Ana')->delete();
+        $this->assertNull($this->diner($bill, 'Beto')->paid_by_id);
+
+        $this->link($bill, 'Beto', ['Caro']);
+        $bill->fresh()->delete();
+        $this->assertSame(0, Diner::count());
+    }
+
+    public function test_an_invited_diner_who_is_also_linked_owes_nothing(): void
+    {
+        $bill = $this->bill();
+        $this->actingAs(User::factory()->create());
+        $this->link($bill, 'Ana', ['Beto']);
+        $bill->covers()->create(['payer_id' => $this->diner($bill, 'Ana')->id, 'diner_id' => $this->diner($bill, 'Beto')->id, 'percent' => 100]);
+
+        $this->assertSame([
+            ['from' => $this->diner($bill, 'Ana')->id, 'to' => 0, 'cents' => 22000000],
+            ['from' => $this->diner($bill, 'Caro')->id, 'to' => 0, 'cents' => 11000000],
+        ], $bill->fresh()->accounts()->transfers);
+    }
 }

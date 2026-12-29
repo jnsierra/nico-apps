@@ -2,6 +2,8 @@
 
 namespace App\Modules\Dining\Support;
 
+use App\Support\PayerLinks;
+
 /**
  * Where everybody stands once money has moved. Pure arithmetic on integer cents: no database.
  *
@@ -10,6 +12,8 @@ namespace App\Modules\Dining\Support;
  * - What the restaurant has not been paid yet is one more creditor, so the suggested payments always
  *   say where every peso still owed should go: first to the diners who put money up, the rest to
  *   the restaurant.
+ * - Somebody with a link (see PayerLinks) settles only with whoever puts up the money for them, who
+ *   deals with the restaurant and the others for both.
  */
 final class BillAccounts
 {
@@ -33,8 +37,9 @@ final class BillAccounts
     /**
      * @param  array<int, int>  $due  diner id => cents that are theirs to pay, in display order
      * @param  list<array{from: int, to: ?int, cents: int}>  $payments  to null = the restaurant
+     * @param  array<int, int>  $links  diner id => who puts up the money for them, as given by PayerLinks::valid()
      */
-    public static function compute(int $total, array $due, array $payments): self
+    public static function compute(int $total, array $due, array $payments, array $links = []): self
     {
         $rows = array_map(fn (int $cents): array => ['due' => $cents, 'paid' => 0, 'given' => 0, 'received' => 0, 'balance' => 0], $due);
         $paid = 0;
@@ -55,13 +60,17 @@ final class BillAccounts
             }
         }
 
-        $debtors = $creditors = [];
+        $balance = [];
         foreach ($rows as $id => $row) {
-            $rows[$id]['balance'] = $balance = $row['paid'] - $row['due'] + $row['given'] - $row['received'];
-            if ($balance < 0) {
-                $debtors[$id] = -$balance;
-            } elseif ($balance > 0) {
-                $creditors[$id] = $balance;
+            $rows[$id]['balance'] = $balance[$id] = $row['paid'] - $row['due'] + $row['given'] - $row['received'];
+        }
+
+        $debtors = $creditors = [];
+        foreach (PayerLinks::fold($balance, $links) as $id => $cents) {
+            if ($cents < 0) {
+                $debtors[$id] = -$cents;
+            } elseif ($cents > 0) {
+                $creditors[$id] = $cents;
             }
         }
 
@@ -90,6 +99,6 @@ final class BillAccounts
             }
         }
 
-        return new self($total, $rows, $paid, $left, $transfers);
+        return new self($total, $rows, $paid, $left, [...$transfers, ...PayerLinks::transfers($balance, $links)]);
     }
 }

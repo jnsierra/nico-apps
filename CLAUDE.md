@@ -36,6 +36,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   una fecha, en la liquidación y en el enlace personal (hecho y publicado, 2026-12-24).
 - **Viajes y eventos (hecho y publicado, 2026-12-29):** el mismo módulo lleva un evento (una cena, una
   fiesta): tipo Viaje / Evento, una sola fecha y categorías propias.
+- **Una persona paga por otras, en Viajes y Restaurante (hecho, sin publicar, 2026-12-29):** cada quien
+  conserva lo que le toca, pero uno pone la plata de varios.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -64,7 +66,7 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - **Cada app es un módulo** en `app/Modules/<Nombre>/` (namespace `App\Modules\<Nombre>`) con sus
   `Models/`, `Enums/`, `Support/`, `Http/` y `Filament/Resources/`. Sus tablas llevan prefijo (`trip_…`),
   sus vistas van en `resources/views/<módulo>/` y sus migraciones en `database/migrations/`.
-  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money` y `Allocation`). Un módulo no importa
+  Lo que sirve a varios módulos va en `app/Support/` (hoy: `Money`, `Allocation` y `PayerLinks`). Un módulo no importa
   clases de otro.
 - Módulos y prefijos: `Trips` (`trip_…`, `/viajes`), `Dining` (`dining_…`, `/cuentas`), `Budget`
   (`budget_…`, `/presupuesto`).
@@ -93,6 +95,9 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   («Repartido X de Y»); nunca se bloquea el formulario por eso.
 - Restaurante: la plata que se movió siempre es un pago (`dining_payments`; `to_diner_id` nulo = al
   restaurante). No hay marcas de "ya pagó": el saldo sale de los pagos.
+- «Nicolás paga por Diana» es `paid_by_id` (Viajes y Restaurante) y se lee siempre con `payerLinks()`, que
+  descarta lo que no vale; nunca directo de la columna para calcular. Solo cambia quién le paga a quién
+  (`PayerLinks`), nunca cuotas ni saldos. No es una cobertura (`dining_covers`), que sí mueve lo que le toca.
 - Presupuesto: el ingreso de una persona es la suma de sus `budget_incomes` (`Person::incomeCents()`), cada
   uno en su moneda y pasado a pesos con su tasa (`base_amount`). La tasa se escribe a mano en un
   `MoneyInput` y es una sola para todos los meses. «Ahorro» es un tipo de ítem (`ItemKind::Savings`), no

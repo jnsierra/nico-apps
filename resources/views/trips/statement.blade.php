@@ -44,6 +44,9 @@
             @else
                 <p class="trip-balance">Estás a paz y salvo</p>
             @endif
+            @if ($statement->account['link'])
+                <p class="trip-moved">{{ $statement->account['link'] }}</p>
+            @endif
             <dl class="trip-facts">
                 <div><dt>Pagaste en gastos</dt><dd>{{ $statement->account['paid'] }}</dd></div>
                 <div><dt>Te corresponde</dt><dd>{{ $statement->account['share'] }}</dd></div>

@@ -3,6 +3,7 @@
 namespace App\Modules\Trips\Support;
 
 use App\Support\Allocation;
+use App\Support\PayerLinks;
 
 /**
  * Who owes whom in a trip. Pure arithmetic on integer cents: no database, no floats.
@@ -13,6 +14,8 @@ use App\Support\Allocation;
  * - balance = paid − share + payments sent − payments received. Positive: the others owe them.
  * - Transfers: debtors against creditors, in order. "Me" goes first, then the largest amount.
  * - Transfers fixed by hand are taken as given; the automatic ones settle whatever they leave open.
+ * - Somebody with a link (see PayerLinks) settles only with whoever puts up the money for them, who
+ *   deals with the rest for both. Those lines come last.
  */
 final class Settlement
 {
@@ -24,6 +27,7 @@ final class Settlement
      * @param  array<int, int>  $balance  participant id => cents (positive = is owed)
      * @param  list<array{from: int, to: int, cents: int}>  $transfers  the automatic ones
      * @param  list<array{id: int|null, from: int, to: int, cents: int}>  $fixed  the ones fixed by hand
+     * @param  array<int, int>  $links  participant id => who puts up the money for them
      */
     private function __construct(
         public readonly int $total,
@@ -34,7 +38,14 @@ final class Settlement
         public readonly array $balance,
         public readonly array $transfers,
         public readonly array $fixed = [],
+        public readonly array $links = [],
     ) {}
+
+    /** @return array<int, int> the balances with those of the linked moved to whoever pays for them */
+    public function groupedBalance(): array
+    {
+        return PayerLinks::fold($this->balance, $this->links);
+    }
 
     /** Everything still to be paid: fixed and automatic transfers together. */
     public function pendingCents(): int
@@ -43,7 +54,7 @@ final class Settlement
     }
 
     /**
-     * @param  array<int, array{weight: int, is_me?: bool, order?: int}>  $participants  by id; weight in hundredths
+     * @param  array<int, array{weight: int, is_me?: bool, order?: int, paid_by?: ?int}>  $participants  by id; weight in hundredths; paid_by: who puts up the money for them
      * @param  iterable<array{paid_by?: int, payers?: array<int, int>, cents: int, shares?: array<int, int>|null}>  $expenses  shares: id => weight
      *                                                                                                                         in hundredths, null = everybody by trip weight;
      *                                                                                                                         payers: id => cents when several paid (they add up to cents)
@@ -106,7 +117,10 @@ final class Settlement
             $kept[] = ['id' => $transfer['id'] ?? null, 'from' => $transfer['from'], 'to' => $transfer['to'], 'cents' => $transfer['cents']];
         }
 
-        return new self($total, $paid, $share, $sent, $received, $balance, self::transfers($open, $participants), $kept);
+        $links = PayerLinks::valid(array_map(fn (array $p): ?int => $p['paid_by'] ?? null, $participants));
+        $transfers = [...self::transfers(PayerLinks::fold($open, $links), $participants), ...PayerLinks::transfers($open, $links)];
+
+        return new self($total, $paid, $share, $sent, $received, $balance, $transfers, $kept, $links);
     }
 
     /**

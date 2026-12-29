@@ -9,6 +9,7 @@ use Filament\Actions\ActionGroup;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -41,6 +42,16 @@ class ParticipantsRelationManager extends RelationManager
                 ->label('Personas')
                 ->helperText('Por cuántas personas paga. Ejemplos: 1 · 2 (pareja) · 2,25 (pareja y un niño que cuenta 25 %).')
                 ->numeric()->default(1)->required()->minValue(0.01)->maxValue(999)->step(0.01),
+            Select::make('paid_by_id')
+                ->label('Quién paga por esta persona')
+                ->placeholder('Ella misma')
+                // No chains: whoever has somebody paying for them cannot pay for others, and the other way round.
+                ->options(fn (?Participant $record): array => $this->getOwnerRecord()->people()->whereNull('paid_by_id')
+                    ->when($record, fn ($query) => $query->whereKeyNot($record->id))->pluck('name', 'id')->all())
+                ->disabled(fn (?Participant $record): bool => (bool) $record?->paysFor()->exists())
+                ->helperText(fn (?Participant $record): string => $record?->paysFor()->exists()
+                    ? 'Ya paga por '.$record->paysFor()->pluck('name')->join(', ', ' y ').'.'
+                    : 'Quien elijas arregla con los demás por las dos. A esta persona le sigue tocando lo suyo, y se lo debe a quien pagó por ella.'),
             Toggle::make('is_me')->label('Soy yo')
                 ->helperText('En la liquidación tus pagos pendientes se muestran de primeros.'),
         ]);
@@ -56,6 +67,7 @@ class ParticipantsRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('name')->label('Nombre')->weight('medium')
                     ->description(fn (Participant $record): ?string => $record->is_fund ? "Bolsa del {$this->getOwnerRecord()->kind->noun()}: recibe aportes y paga gastos" : null),
+                TextColumn::make('paidBy.name')->label('Quién paga por ella')->placeholder('—'),
                 TextColumn::make('weight')->label('Personas')
                     ->formatStateUsing(fn (Participant $record, $state): string => $record->is_fund ? '—' : Money::formatWeight(Money::scale($state, 2))),
                 IconColumn::make('is_me')->label('Soy yo')->boolean()->falseIcon(null),

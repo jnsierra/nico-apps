@@ -72,6 +72,7 @@ app/
     Filament/Support/ImportAction.php    el botón «Importar» de gastos y de presupuesto
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
   Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
+  Support/PayerLinks.php                 una persona pone la plata de otras: quién trata con quién (compartido)
   Providers/Filament/AppPanelProvider.php  el panel, en la raíz del sitio; registra los módulos
   Filament/Support/InitialAvatarProvider.php  avatar sin servicios externos
   Filament/Support/MoneyInput.php        el campo de dinero de todos los módulos: signo, miles al escribir
@@ -86,6 +87,7 @@ database/
   migrations/2026_12_12_000002_*         access_token en participantes y trip_proposals
   migrations/2026_12_23_000001_*         trip_expense_payers y payers en trip_proposals
   migrations/2026_12_29_000001_*         kind en trips (viaje o evento)
+  migrations/2026_12_29_000002_*         paid_by_id en participantes y comensales (quién paga por quién)
   migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
@@ -111,6 +113,7 @@ routes/web.php                           solo las rutas públicas de los módulo
 compose.yaml, Makefile                   entorno local
 tests/Unit/{Money,Settlement,Split}Test.php    aritmética; los números del Excel de Paipa como referencia
 tests/Feature/TripsTest.php              acceso, liquidación desde la BD, formularios del panel, enlace público
+tests/Unit/PayerLinksTest.php            enlaces válidos, saldos por responsable, la nota de cada fila
 tests/Unit/BillSplitTest.php             reparto: cupos, valor fijo, ítems, quien no paga, coberturas, descuadre
 tests/Unit/BillAccountsTest.php          saldos y pagos sugeridos: abono, resto, devolución, pago de más
 tests/Feature/DiningTest.php             acceso, los dos tipos de cuenta, ítems, editar comensal, cubrir, pagos
@@ -188,6 +191,7 @@ erDiagram
     bool is_fund "el fondo común: uno por viaje, peso 0"
     string access_token "nullable, único; enlace personal"
     int sort_order
+    bigint paid_by_id FK "nullable; quién pone la plata por esta persona"
   }
   trip_expenses {
     bigint trip_id FK
@@ -325,6 +329,12 @@ flowchart LR
    después no lo restaura.
 7. **Un ajuste no sigue a los gastos nuevos.** Una línea fija se queda con su valor aunque los saldos
    cambien; las automáticas compensan la diferencia hasta que se edite o se vuelva a automático.
+8. **Una persona paga por otras** (`trip_participants.paid_by_id`, `PayerLinks`). Si Nicolás paga por Diana,
+   los demás le pagan o le cobran solo a él, por la suma de los dos saldos, y Diana arregla solo con él.
+   **No cambia cuotas ni saldos**, solo las transferencias; las líneas entre los dos van al final. Si a
+   Diana le deben, la plata la recibe Nicolás y se la pasa. Cada persona tiene un solo responsable, no hay
+   cadenas (un enlace que no cumple se ignora) y el fondo no se enlaza. Los ajustes a mano se descuentan
+   antes, así que se respetan aunque nombren a la persona enlazada.
 
 **Referencia: Paipa 2026** (3 gastos de hospedaje, 4.102.200 en total, 8 personas → 512.775 por persona).
 
@@ -356,7 +366,8 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
     recibe, con lo que falta o sobra en vivo. Guardar fija **solo las casillas que se cambiaron**; las que
     quedan como la app las propuso siguen siendo automáticas (así no se quedan viejas cuando entran más
     gastos), y vaciar una casilla fija la devuelve a la app. Un ajuste entre dos personas que no son "deudor → acreedor" no
-    tiene casilla: se conserva y la tabla lo descuenta. **Todo automático** quita todos los ajustes.
+    tiene casilla: se conserva y la tabla lo descuenta. Quien está enlazado tampoco: responde quien paga por
+    él, y las líneas entre los dos se dicen aparte. **Todo automático** quita todos los ajustes.
   - **Registrar abono**: alguien entrega una suma para varios. `Split::amongCreditors()` propone el
     reparto siguiendo las líneas de la liquidación de quien paga y luego a quien aún le deban; se guarda
     un pago por cada persona que recibe.
@@ -366,7 +377,7 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
   - **Estado de cuenta por fecha** (`AccountAsOf`): con la fecha que se escriba (abre en la de inicio del
     viaje), quién estaba al día y quién debía. Es la foto de ese día: `Trip::settlement($until)` solo cuenta
     gastos (`spent_on`) y pagos (`paid_on`) hasta esa fecha, incluida. Deja fuera los ajustes a mano, que son
-    acuerdos de hoy, y usa las personas que cada uno tiene hoy. Un pago hecho después no la cambia.
+    acuerdos de hoy, y usa las personas y los enlaces de pago que cada uno tiene hoy. Un pago hecho después no la cambia.
 - **Gastos y datos** (`EditTrip`): una pestaña por cosa que se escribe. Los gastos piden descripción, fecha,
   categoría, valor, moneda (y tasa si no es la del viaje), quién pagó (o varios, con lo que puso cada uno: `PayersField`), método de pago, notas y reparto:
   entre todos, por personas, por valores o por porcentajes.
@@ -448,6 +459,7 @@ erDiagram
     decimal seats "cupos: 1, 2, 0.5…"
     decimal fixed_amount "nullable; valor fijo en vez de cupos"
     int sort_order
+    bigint paid_by_id FK "nullable; quién pone la plata por este comensal"
   }
   dining_covers {
     bigint bill_id FK
@@ -541,6 +553,13 @@ de reserva y Beto paga los $ 230.000 restantes → Ana debe $ 10.000, a Beto le 
 $ 110.000; sugerido: Caro → Beto $ 110.000 y Ana → Beto $ 10.000. Caro le devuelve a Beto → queda solo
 Ana → Beto $ 10.000.
 
+**Una persona paga por otras** (`dining_diners.paid_by_id`, `PayerLinks`). Quien paga trata con el restaurante
+y con los demás por la suma de los saldos; el enlazado arregla solo con él. No cambia lo que le toca a nadie ni
+su saldo. Ejemplo: $ 400.000, Nicolás y Diana de a un cupo y Carol con dos; Nicolás paga por Diana → Nicolás →
+restaurante $ 200.000, Carol → restaurante $ 200.000, Diana → Nicolás $ 100.000. No es una **cobertura**: cubrir
+es invitar (a la persona le tocan $ 0); enlazar es adelantar la plata. Solo entre comensales que pagan, sin
+cadenas; si uno deja de pagar, el enlace aparece «Sin efecto».
+
 Un comensal con pagos no se puede quitar de la cuenta (`RESTRICT`; `EditBill` lo dice antes de guardar):
 hay que quitar primero sus pagos o dejarlo con «Paga» apagado. Al borrar una cuenta, el modelo borra
 primero sus pagos.
@@ -561,6 +580,7 @@ primero sus pagos.
   - **Pagos**: la lista de movimientos con «Quitar», y los botones «Pago al restaurante» (propone lo que
     falta) y «Pago entre comensales»;
   - **Quién le paga a quién**: cada línea con «Registrar pago», que abre el formulario ya lleno;
+  - **Quién paga por quién**: los enlaces, con «Enlazar» (quién paga y por quiénes) y «Quitar»;
   - **Quién cubre a quién** y el texto para copiar al chat del grupo, que con pagos incluye cómo queda
     cada uno y lo pendiente.
 - No hay página pública ni enlace: el reparto se comparte copiando el texto.

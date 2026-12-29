@@ -6,14 +6,16 @@ use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
 use App\Modules\Dining\Models\Payment;
 use App\Support\Money;
+use App\Support\PayerLinks;
 
 /** What the split page of a bill shows, already formatted. */
 final class BillSummary
 {
     /**
      * @param  list<array{label: string, value: string, tone: ?string}>  $totals
-     * @param  list<array{id: int, name: string, pays: bool, due: string, detail: list<string>, moved: list<string>, balance_cents: int, balance: string}>  $rows
+     * @param  list<array{id: int, name: string, pays: bool, due: string, detail: list<string>, link: ?string, moved: list<string>, balance_cents: int, balance: string}>  $rows
      * @param  list<array{id: int, text: string, amount: ?string, active: bool}>  $covers
+     * @param  list<array{id: int, text: string, active: bool}>  $links  who puts up the money for whom; id = who is paid for
      * @param  list<array{id: int, text: string, about: string, amount: string}>  $payments
      * @param  list<array{from_id: int, to_id: int, from: string, to: string, cents: int, amount: string}>  $transfers  to_id 0 = the restaurant
      * @param  list<array{description: string, owners: string, amount: string, orphan: bool}>  $items  the invoice, on an itemized bill
@@ -25,6 +27,7 @@ final class BillSummary
         public readonly array $totals,
         public readonly array $rows,
         public readonly array $covers,
+        public readonly array $links,
         public readonly array $payments,
         public readonly array $transfers,
         public readonly array $items,
@@ -44,8 +47,10 @@ final class BillSummary
         $money = fn (int $cents): string => Money::format($cents);
         $percent = fn (int $hundredths): string => Money::formatWeight($hundredths).' %';
         $hasPayments = $bill->payments->isNotEmpty();
+        $payerLinks = $bill->payerLinks();
+        $due = array_map(fn (array $row): int => $row['due'], $accounts->rows);
 
-        $rows = $bill->diners->map(function (Diner $diner) use ($split, $accounts, $names, $money, $percent, $itemized): array {
+        $rows = $bill->diners->map(function (Diner $diner) use ($split, $accounts, $names, $money, $percent, $itemized, $payerLinks, $due): array {
             $row = $split->rows[$diner->id];
             $account = $accounts->rows[$diner->id];
             $detail = [];
@@ -100,6 +105,7 @@ final class BillSummary
             return [
                 'id' => $diner->id, 'name' => $diner->name, 'pays' => $diner->pays,
                 'due' => $money($row['due']), 'detail' => $detail, 'moved' => $moved,
+                'link' => PayerLinks::note($diner->id, $payerLinks, $due, $names, $money),
                 'balance_cents' => $account['balance'],
                 'balance' => match (true) {
                     $account['balance'] < 0 => 'Debe '.$money(-$account['balance']),
@@ -122,6 +128,12 @@ final class BillSummary
             'amount' => isset($applied[$cover->payer_id.'-'.$cover->diner_id]) ? $money($applied[$cover->payer_id.'-'.$cover->diner_id]) : null,
             'active' => isset($applied[$cover->payer_id.'-'.$cover->diner_id]),
         ])->all();
+
+        $links = $bill->diners->whereNotNull('paid_by_id')->map(fn (Diner $diner): array => [
+            'id' => $diner->id,
+            'text' => $names[$diner->paid_by_id].' paga por '.$diner->name,
+            'active' => isset($payerLinks[$diner->id]),
+        ])->values()->all();
 
         $payments = $bill->payments->map(fn (Payment $payment): array => [
             'id' => $payment->id,
@@ -203,7 +215,8 @@ final class BillSummary
                     .($account['given'] ? ', les dio a otros '.$money($account['given']) : '')
                     .($account['received'] ? ', recibió de otros '.$money($account['received']) : '')
                     .' → '.mb_strtolower(mb_substr($row['balance'], 0, 1)).mb_substr($row['balance'], 1)
-                : $row['due']);
+                : $row['due'])
+                .($row['link'] ? ' ('.mb_strtolower(mb_substr($row['link'], 0, 1)).mb_substr($row['link'], 1).')' : '');
         }
         if ($hasPayments && $transfers) {
             $lines[] = '';
@@ -221,6 +234,6 @@ final class BillSummary
         }
 
         // Money::format joins symbol and number with a non-breaking space; a plain space pastes better everywhere.
-        return new self($bill, $totals, $rows, $covers, $payments, $transfers, $items, $warnings, $ready, max(0, $restaurantLeft), str_replace("\u{a0}", ' ', implode("\n", $lines)));
+        return new self($bill, $totals, $rows, $covers, $links, $payments, $transfers, $items, $warnings, $ready, max(0, $restaurantLeft), str_replace("\u{a0}", ' ', implode("\n", $lines)));
     }
 }

@@ -1528,4 +1528,85 @@ class TripsTest extends TestCase
             ->callAction(TestAction::make('edit')->table($lodging))->assertHasNoActionErrors();
         $this->assertSame(ExpenseCategory::Lodging, $lodging->fresh()->category);
     }
+
+    // --- One participant pays for others -----------------------------------------------------
+
+    private function participantsTab(Trip $trip)
+    {
+        return Livewire::test(ParticipantsRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class]);
+    }
+
+    public function test_a_participant_is_linked_to_whoever_pays_for_them(): void
+    {
+        $trip = $this->paipa();
+        $this->login();
+        [$nico, $diana, $carol] = [$this->person($trip, 'Nicolás'), $this->person($trip, 'Diana'), $this->person($trip, 'Carol')];
+
+        $this->participantsTab($trip)->callAction(TestAction::make('edit')->table($diana), ['paid_by_id' => $nico->id])->assertHasNoActionErrors();
+        $this->assertSame([$diana->id => $nico->id], $trip->payerLinks());
+
+        // No chains: Diana cannot pay for Carol, and Nicolás's own field is locked.
+        $this->participantsTab($trip)->callAction(TestAction::make('edit')->table($carol), ['paid_by_id' => $diana->id])->assertHasActionErrors(['paid_by_id']);
+        $this->participantsTab($trip)->mountAction(TestAction::make('edit')->table($nico))->assertMountedActionModalSee('Ya paga por Diana.');
+
+        // The shares are 1.025.550,00 and 1.153.743,75.
+        $this->get("/viajes/{$trip->id}")->assertOk()
+            ->assertSee(self::money('Responde por $ 2.179.293,75: lo suyo y lo de Diana'))
+            ->assertSee('Lo paga Nicolás');
+
+        $trip->fresh()->delete();
+        $this->assertSame(0, Participant::count());
+    }
+
+    public function test_the_table_answers_for_the_linked_and_can_still_be_edited(): void
+    {
+        $trip = $this->paipa();
+        $this->login();
+        [$nico, $diana, $carol, $eliana] = array_map(fn (string $name): Participant => $this->person($trip, $name), ['Nicolás', 'Diana', 'Carol', 'Eliana']);
+        $diana->update(['paid_by_id' => $nico->id]);
+
+        $page = Livewire::test(TripSettlement::class, ['record' => $trip->id])->mountAction('editTable')
+            ->assertMountedActionModalSee(self::money('Nicolás → Diana $ 1.087.556,25'));
+        $grid = $page->get('mountedActions.0.data.grid');
+        $this->assertEqualsCanonicalizing([$carol->id, $eliana->id], array_keys($grid));
+        $this->assertArrayHasKey($nico->id, $grid[$carol->id]);
+        $this->assertArrayNotHasKey($diana->id, $grid[$carol->id]);
+
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame(0, $trip->plannedTransfers()->count(), 'Saved untouched, nothing is fixed.');
+
+        // Only the two of them left to settle: there is no table to edit.
+        $alone = Trip::create(['name' => 'Cena', 'start_date' => '2026-12-20']);
+        $a = $alone->participants()->create(['name' => 'Ana']);
+        $b = $alone->participants()->create(['name' => 'Beto', 'paid_by_id' => $a->id]);
+        $alone->payments()->create(['from_participant_id' => $a->id, 'to_participant_id' => $b->id, 'amount' => 100, 'paid_on' => '2026-12-20']);
+        $this->get("/viajes/{$alone->id}")->assertOk()->assertDontSee('Editar tabla')->assertSee('Registrar pago');
+    }
+
+    public function test_the_personal_links_say_who_pays_and_let_the_linked_report_their_payment(): void
+    {
+        $trip = $this->paipa();
+        [$nico, $diana, $carol] = [$this->person($trip, 'Nicolás'), $this->person($trip, 'Diana'), $this->person($trip, 'Carol')];
+        $carol->update(['paid_by_id' => $nico->id]);
+
+        $this->get($carol->openAccess())->assertOk()->assertSee('Lo paga Nicolás')
+            ->assertSeeInOrder(['Le pagas a', 'Nicolás', self::money('$ 640.968,75')]);
+        $this->get($nico->openAccess())->assertOk()->assertSee('lo tuyo y lo de Carol');
+
+        $this->post(route('trips.statement.payment', $carol->access_token), $this->paymentForm($nico))->assertSessionHasNoErrors();
+        $this->assertSame(1, $trip->proposals()->pending()->count());
+
+        // The accounts at a date follow the same links.
+        $lines = AccountAsOf::for($trip, '2026-12-31')->transfersOf($carol->id);
+        $this->assertSame([$nico->id], array_column($lines, 'to_id'));
+    }
+
+    public function test_the_fund_is_never_linked(): void
+    {
+        $trip = $this->paipa();
+        $fund = $trip->openFund();
+        $this->person($trip, 'Carol')->update(['paid_by_id' => $fund->id]);
+
+        $this->assertSame([], $trip->payerLinks());
+    }
 }

@@ -169,4 +169,47 @@ class SettlementTest extends TestCase
         $this->assertSame([1 => 6000, 2 => 3000, 3 => 3000], $settlement->paid);
         $this->assertSame([1 => 2000, 2 => -1000, 3 => -1000], $settlement->balance);
     }
+
+    /** Paipa, with Nicolás putting up the money for Diana too. */
+    private function linked(): array
+    {
+        $participants = $this->participants();
+        $participants[self::DIANA]['paid_by'] = self::NICOLAS;
+
+        return $participants;
+    }
+
+    public function test_one_participant_answers_for_another(): void
+    {
+        $plain = Settlement::compute($this->participants(), $this->expenses());
+        $settlement = Settlement::compute($this->linked(), $this->expenses());
+
+        $this->assertSame($plain->balance, $settlement->balance, 'A link changes no balance.');
+        $this->assertSame($plain->share, $settlement->share);
+        // The others pay Nicolás what the two are owed together; he hands Diana what is hers.
+        $this->assertSame([
+            ['from' => self::ELIANA, 'to' => self::NICOLAS, 'cents' => 64096875],
+            ['from' => self::CAROL, 'to' => self::NICOLAS, 'cents' => 4133750],
+            ['from' => self::CAROL, 'to' => self::NELSON, 'cents' => 59963125],
+            ['from' => self::NICOLAS, 'to' => self::DIANA, 'cents' => 108755625],
+        ], $settlement->transfers);
+    }
+
+    public function test_agreements_made_before_the_link_are_kept_and_everybody_ends_at_zero(): void
+    {
+        // Carol had agreed to pay Diana directly.
+        $settlement = Settlement::compute($this->linked(), $this->expenses(), [], [
+            ['id' => 7, 'from' => self::CAROL, 'to' => self::DIANA, 'cents' => 5000000],
+        ]);
+
+        $this->assertCount(1, $settlement->fixed);
+        $this->assertContains(['from' => self::NICOLAS, 'to' => self::DIANA, 'cents' => 103755625], $settlement->transfers);
+
+        $after = $settlement->balance;
+        foreach ([...$settlement->fixed, ...$settlement->transfers] as $t) {
+            $after[$t['from']] += $t['cents'];
+            $after[$t['to']] -= $t['cents'];
+        }
+        $this->assertSame([0], array_values(array_unique($after)));
+    }
 }

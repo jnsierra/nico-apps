@@ -6,6 +6,7 @@ use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\TripKind;
 use App\Modules\Trips\Support\Settlement;
 use App\Support\Money;
+use App\Support\PayerLinks;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -95,10 +96,12 @@ class Trip extends Model
      */
     public function settlement(?CarbonInterface $until = null): Settlement
     {
+        $links = $this->payerLinks();
         $participants = $this->participants()->get()->mapWithKeys(fn (Participant $p): array => [$p->id => [
             'weight' => Money::scale($p->weight, 2),
             'is_me' => $p->is_me,
             'order' => $p->sort_order,
+            'paid_by' => $links[$p->id] ?? null,
         ]])->all();
 
         $expenses = $this->expenses()->with(['shares', 'payers'])
@@ -125,6 +128,12 @@ class Trip extends Model
         ]);
 
         return Settlement::compute($participants, $expenses, $payments, $fixed);
+    }
+
+    /** @return array<int, int> participant id => who puts up the money for them; the fund is never part of it */
+    public function payerLinks(): array
+    {
+        return PayerLinks::valid($this->people()->pluck('paid_by_id', 'id')->all());
     }
 
     /** @return array<string, int> category value => cents in the base currency, largest first */
