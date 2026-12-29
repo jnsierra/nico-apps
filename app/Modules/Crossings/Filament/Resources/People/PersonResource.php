@@ -2,9 +2,12 @@
 
 namespace App\Modules\Crossings\Filament\Resources\People;
 
+use App\Models\Person;
 use App\Modules\Crossings\Filament\Resources\People\Pages\ManagePeople;
-use App\Modules\Crossings\Models\Person;
+use App\Modules\Crossings\Models\Payment;
 use App\Modules\Crossings\Support\PersonAccounts;
+use App\Support\Accounts\EventSource;
+use App\Support\Accounts\EventSources;
 use App\Support\Money;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -17,32 +20,29 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
-use UnitEnum;
 
-/** Everybody who is in some event, with what they owe or are owed across all of them. */
+/** The app's list of people: trips, events and bills pick from it. With what they owe or are owed across all of them. */
 class PersonResource extends Resource
 {
     protected static ?string $model = Person::class;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedUsers;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Cruce de cuentas';
+    protected static ?int $navigationSort = 4;
 
-    protected static ?int $navigationSort = 3;
+    protected static ?string $slug = 'personas';
 
-    protected static ?string $slug = 'cruces/personas';
-
-    protected static ?string $navigationLabel = 'Personas y saldos';
+    protected static ?string $navigationLabel = 'Personas';
 
     protected static ?string $modelLabel = 'persona';
 
-    protected static ?string $pluralModelLabel = 'personas y saldos';
+    protected static ?string $pluralModelLabel = 'personas';
 
     public static function form(Schema $schema): Schema
     {
         return $schema->columns(1)->components([
             TextInput::make('name')->label('Nombre')->required()->maxLength(80)->unique(ignoreRecord: true)
-                ->helperText('Si hay dos personas con el mismo nombre, distínguelas aquí: «Ana P.», «Ana R.».'),
+                ->helperText('Si lo cambias, cambia en todos sus eventos. Si hay dos personas con el mismo nombre, distínguelas aquí: «Ana P.», «Ana R.».'),
         ]);
     }
 
@@ -54,7 +54,7 @@ class PersonResource extends Resource
             ->defaultSort('name')
             ->columns([
                 TextColumn::make('name')->label('Persona')->weight('medium')->searchable(),
-                TextColumn::make('members_count')->label('Eventos')->counts('members'),
+                TextColumn::make('events')->label('Eventos')->state(fn (Person $record): int => count(self::eventsOf($record))),
                 TextColumn::make('balance')->label('Saldo general')->badge()
                     ->state(function (Person $record) use (&$balances): array {
                         $balances ??= app(PersonAccounts::class)->balances();
@@ -104,14 +104,19 @@ class PersonResource extends Resource
                         ->action(fn (Person $record) => $record->disableAccess()),
                 ])->label('Enlace')->icon(Heroicon::OutlinedLink)->button()->color('gray')->size('sm'),
                 EditAction::make()->iconButton()->modalWidth('lg'),
-                // The database refuses to delete somebody with payments; the button only shows when it would work.
+                // The database refuses to delete somebody who is in an event or has payments; the button only shows when it would work.
                 DeleteAction::make()->iconButton()
-                    ->visible(fn (Person $record): bool => ! $record->hasPayments())
-                    ->modalDescription('Sus participantes quedan sin mapear. Los eventos no cambian.'),
+                    ->visible(fn (Person $record): bool => self::eventsOf($record) === [] && ! Payment::where('from_person_id', $record->id)->orWhere('to_person_id', $record->id)->exists()),
             ])
             ->paginated(false)
             ->emptyStateHeading('Sin personas')
-            ->emptyStateDescription('Se crean solas al mapear los participantes de tus eventos en «Participantes por evento».');
+            ->emptyStateDescription('Agrega una sola vez a cada persona con la que compartes gastos. En cada viaje, evento o cuenta la eliges de esta lista.');
+    }
+
+    /** @return list<int> */
+    private static function eventsOf(Person $person): array
+    {
+        return array_merge(...array_values(array_map(fn (EventSource $source): array => $source->eventsOf($person->id), app(EventSources::class)->sources())));
     }
 
     public static function getPages(): array

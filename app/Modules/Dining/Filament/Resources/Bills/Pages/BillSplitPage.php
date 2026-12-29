@@ -3,6 +3,7 @@
 namespace App\Modules\Dining\Filament\Resources\Bills\Pages;
 
 use App\Filament\Support\MoneyInput;
+use App\Models\Person;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Cover;
@@ -202,9 +203,16 @@ class BillSplitPage extends Page
             ->modalHeading(fn (array $arguments): string => 'Editar a '.($this->diner($arguments)?->name ?? 'comensal'))
             ->modalSubmitActionLabel('Guardar')
             ->modalWidth('lg')
-            ->fillForm(fn (array $arguments): array => $this->diner($arguments)?->only(['name', 'pays', 'seats', 'fixed_amount']) ?? [])
-            ->schema(fn (Schema $schema): Schema => $schema->columns(['default' => 2, 'sm' => 4])
-                ->components(BillResource::dinerFields(fn (): bool => $this->bill()->isItemized())))
+            ->fillForm(function (array $arguments): array {
+                $diner = $this->diner($arguments);
+
+                return $diner ? ['person_id' => $diner->person_id ?? Person::byName($diner->name)] + $diner->only(['pays', 'seats', 'fixed_amount']) : [];
+            })
+            ->schema(fn (Schema $schema, array $arguments): Schema => $schema->columns(['default' => 2, 'sm' => 4])
+                ->components(BillResource::dinerFields(
+                    fn (): bool => $this->bill()->isItemized(),
+                    fn (): array => $this->bill()->diners()->whereNotNull('person_id')->whereKeyNot($arguments['diner'] ?? null)->pluck('person_id')->all(),
+                )))
             ->action(function (array $data, array $arguments): void {
                 $this->diner($arguments)?->update(BillResource::dinerData($data));
             });

@@ -10,7 +10,7 @@ final class EventAccount
     /**
      * @param  string  $source  EventSource::key()
      * @param  string  $kind  "Viaje", "Evento", "Restaurante"
-     * @param  array<int, array{name: string, cents: int, detail: string, fund: bool}>  $members  by their id in the event; cents > 0 = is owed
+     * @param  array<int, array{name: string, cents: int, detail: string, fund: bool, person: ?int}>  $members  by their id in the event; cents > 0 = is owed; person: who they are, or who keeps the fund
      * @param  ?string  $blocked  why it cannot be crossed yet; null = it can
      * @param  int  $pending  movements sent by participants, waiting for approval
      * @param  string  $url  its page in the panel

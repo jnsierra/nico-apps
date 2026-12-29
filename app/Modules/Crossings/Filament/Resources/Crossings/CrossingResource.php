@@ -16,7 +16,6 @@ use Filament\Resources\Resource;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
-use UnitEnum;
 
 /** Several events settled together: see Crossing. */
 class CrossingResource extends Resource
@@ -25,9 +24,7 @@ class CrossingResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedArrowsRightLeft;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Cruce de cuentas';
-
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 3;
 
     protected static ?string $slug = 'cruces';
 
@@ -106,12 +103,6 @@ class CrossingResource extends Resource
         return $crossing;
     }
 
-    /** Its own pages only: "cruces.*" would also light up on "cruces/personas". */
-    public static function getNavigationItemActiveRoutePattern(): string|array
-    {
-        return [self::getRouteBaseName().'.index', self::getRouteBaseName().'.view'];
-    }
-
     public static function table(Table $table): Table
     {
         return $table
@@ -126,14 +117,14 @@ class CrossingResource extends Resource
             ])
             ->recordUrl(fn (Crossing $record): string => self::getUrl('view', ['record' => $record]))
             ->emptyStateHeading('Todavía no hay cruces')
-            ->emptyStateDescription('Primero di quién es quién en «Participantes por evento». Después crea un cruce con los eventos que no quedaron en ceros.');
+            ->emptyStateDescription('Crea uno con los eventos que no quedaron en ceros: los saldos de cada persona se suman solos.');
     }
 
     public static function getPages(): array
     {
         return [
             'index' => ListCrossings::route('/'),
-            // Not "/{record}" alone: it would take the addresses of the other two pages of the group.
+            // Not "/{record}" alone: it would take the address of cruces/participantes.
             'view' => ViewCrossing::route('/{record}/cuentas'),
         ];
     }

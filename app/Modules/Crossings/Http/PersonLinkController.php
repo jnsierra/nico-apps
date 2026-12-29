@@ -2,7 +2,7 @@
 
 namespace App\Modules\Crossings\Http;
 
-use App\Modules\Crossings\Models\Person;
+use App\Models\Person;
 use App\Modules\Crossings\Support\PersonAccounts;
 use Illuminate\Http\Response;
 

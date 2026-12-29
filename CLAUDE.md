@@ -38,9 +38,10 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   fiesta): tipo Viaje / Evento, una sola fecha y categorías propias.
 - **Una persona paga por otras, en Viajes y Restaurante (hecho y publicado, 2026-12-29):** cada quien
   conserva lo que le toca, pero uno pone la plata de varios.
-- **Cruce de cuentas (hecho y publicado, 2026-12-29):** quién es cada participante en cada evento
-  (`/cruces/participantes`), cruces de varios eventos con las menos transferencias posibles, y la cuenta general
+- **Cruce de cuentas (hecho y publicado, 2026-12-29):** cruces de varios eventos con las menos transferencias posibles, y la cuenta general
   de cada persona en su enlace `/p/{token}` y en uno propio, `/g/{token}`.
+- **Una sola lista de personas (hecho y publicado, 2026-12-29):** `/personas`; viajes, eventos y cuentas eligen
+  de ahí, nadie escribe nombres.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -104,6 +105,11 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Cruces lee los eventos solo por `App\Support\Accounts\EventSource` (`TripEvents`, `DiningEvents`), y Viajes y
   Restaurante le preguntan solo por `GeneralAccounts`; las clases se conectan en `AppServiceProvider`. Un módulo
   nuevo con saldos entre personas entra al cruce implementando `EventSource`.
+- Quién va a un viaje, evento o cuenta se elige siempre con `App\Filament\Support\PersonSelect` de la lista de la
+  app (`App\Models\Person`, tabla `people`), nunca con un campo de texto. `person_id` en participantes y comensales
+  dice quién es; su `name` es una copia que pone el modelo y que cambia con la persona. `person_id` nulo solo
+  queda en lo de antes de la lista (se une en `/cruces/participantes`) y en el fondo común, donde dice
+  quién guarda la plata. No son las personas ni los familiares de Presupuesto.
 - Cruces: mientras un cruce está abierto no escribe nada en sus eventos; al pagarse todo, `closeIfSettled()`
   escribe en cada uno los pagos que lo dejan en ceros, con `crossing_id`. Esos pagos no son plata que se movió
   (la real está en `crossing_payments`) y solo se deshacen con «Reabrir», nunca uno por uno.

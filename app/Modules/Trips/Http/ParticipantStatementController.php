@@ -38,7 +38,7 @@ class ParticipantStatementController
             ->view('trips.statement', [
                 'statement' => ParticipantStatement::for($participant),
                 'asOf' => AccountAsOf::for($participant->trip, $request->query('corte')),
-                'general' => app(GeneralAccounts::class)->forMember(TripEvents::KEY, $participant->id),
+                'general' => app(GeneralAccounts::class)->forPerson($participant->person_id),
                 'crossing' => app(GeneralAccounts::class)->openCrossing(TripEvents::KEY, $participant->trip_id),
             ])
             ->header('X-Robots-Tag', 'noindex, nofollow')

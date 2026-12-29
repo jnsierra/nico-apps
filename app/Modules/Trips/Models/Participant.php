@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Models;
 
+use App\Models\Person;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -12,7 +13,7 @@ class Participant extends Model
 {
     protected $table = 'trip_participants';
 
-    protected $fillable = ['trip_id', 'name', 'weight', 'is_me', 'is_fund', 'sort_order', 'paid_by_id'];
+    protected $fillable = ['trip_id', 'name', 'weight', 'is_me', 'is_fund', 'sort_order', 'paid_by_id', 'person_id'];
 
     protected $hidden = ['access_token'];
 
@@ -31,6 +32,13 @@ class Participant extends Model
             }
         });
 
+        // The name is the person's. The fund keeps its own: its person is whoever keeps the money.
+        static::saving(function (Participant $participant): void {
+            if ($participant->person_id && ! $participant->is_fund) {
+                $participant->name = $participant->person()->value('name');
+            }
+        });
+
         // Only one "me" per trip.
         static::saved(function (Participant $participant): void {
             if ($participant->is_me) {
@@ -43,6 +51,12 @@ class Participant extends Model
     public function trip(): BelongsTo
     {
         return $this->belongsTo(Trip::class);
+    }
+
+    /** Who they are in the app's list of people. */
+    public function person(): BelongsTo
+    {
+        return $this->belongsTo(Person::class);
     }
 
     /** Who puts up the money for this one; null = themselves. See PayerLinks. */

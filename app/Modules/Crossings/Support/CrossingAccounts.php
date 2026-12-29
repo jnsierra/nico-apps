@@ -4,7 +4,6 @@ namespace App\Modules\Crossings\Support;
 
 use App\Modules\Crossings\Models\Crossing;
 use App\Modules\Crossings\Models\CrossingEvent;
-use App\Modules\Crossings\Models\Member;
 use App\Modules\Crossings\Models\Payment;
 use App\Support\Accounts\EventAccount;
 use App\Support\Accounts\EventSources;
@@ -45,14 +44,13 @@ final class CrossingAccounts
             }
             $events[$event->key()] = $event;
 
-            $people = Member::where('source', $row->source)->where('event_id', $row->event_id)->pluck('person_id', 'member_id');
             $cents = $crossing->isOpen()
                 ? array_map(fn (array $member): int => $member['cents'], $event->members)
                 : $sources->sources()[$row->source]->settled($row->event_id, $crossing->id);
 
             $unknown = [];
             foreach ($cents as $memberId => $amount) {
-                if ($person = $people[$memberId] ?? null) {
+                if ($person = $event->members[$memberId]['person'] ?? null) {
                     $parts[$person][$event->key()] = ($parts[$person][$event->key()] ?? 0) + $amount;
                 } elseif ($amount !== 0) {
                     $unknown[] = $event->members[$memberId]['name'] ?? '—';
@@ -67,7 +65,7 @@ final class CrossingAccounts
                     $problems[] = "{$event->name} está en {$event->currency} y este cruce es en {$crossing->currency}.";
                 }
                 if ($unknown) {
-                    $problems[] = "{$event->name}: falta decir quién es ".implode(', ', $unknown).' en «Participantes por evento».';
+                    $problems[] = "{$event->name}: falta decir quién es ".implode(', ', $unknown).'.';
                 }
             }
         }

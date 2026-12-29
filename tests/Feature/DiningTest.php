@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Person;
 use App\Models\User;
 use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
@@ -37,6 +38,12 @@ class DiningTest extends TestCase
     private function diner(Bill $bill, string $name): Diner
     {
         return $bill->diners()->where('name', $name)->firstOrFail();
+    }
+
+    /** Somebody of the app's list of people. */
+    private static function person(string $name): int
+    {
+        return Person::firstOrCreate(['name' => $name])->id;
     }
 
     private static function money(string|array $text): string|array
@@ -81,9 +88,9 @@ class DiningTest extends TestCase
                 'amount' => 200000,
                 'tip' => 0,
                 'diners' => [
-                    ['name' => 'Ana', 'pays' => true, 'seats' => 2],
-                    ['name' => 'Beto', 'pays' => true, 'seats' => 1],
-                    ['name' => 'Caro', 'pays' => false],
+                    ['person_id' => self::person('Ana'), 'pays' => true, 'seats' => 2],
+                    ['person_id' => self::person('Beto'), 'pays' => true, 'seats' => 1],
+                    ['person_id' => self::person('Caro'), 'pays' => false],
                 ],
             ])
             ->call('create')
@@ -106,9 +113,9 @@ class DiningTest extends TestCase
         $undo = Repeater::fake();
 
         Livewire::test(CreateBill::class)
-            ->fillForm(['name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => 200000, 'diners' => [['name' => '', 'pays' => true, 'seats' => 1]]])
+            ->fillForm(['name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => 200000, 'diners' => [['person_id' => null, 'pays' => true, 'seats' => 1]]])
             ->call('create')
-            ->assertHasFormErrors(['diners.0.name']);
+            ->assertHasFormErrors(['diners.0.person_id']);
 
         $undo();
         $this->assertSame(0, Bill::count());
@@ -255,9 +262,10 @@ class DiningTest extends TestCase
 
         $this->get("/cuentas/{$bill->id}")->assertOk()->assertSee('Americano')->assertSee(self::money('1 cupo · $ 141.000'));
 
+        self::person('Eva'); // in the list, and proposed by name
         Livewire::test(BillSplitPage::class, ['record' => $bill->id])
             ->mountAction('editDiner', ['diner' => $eva->id])
-            ->assertSchemaStateSet(['name' => 'Eva', 'pays' => true, 'share_mode' => 'seats'])
+            ->assertSchemaStateSet(['person_id' => self::person('Eva'), 'pays' => true, 'share_mode' => 'seats'])
             ->fillForm(['share_mode' => 'fixed'])
             ->fillForm(['fixed_amount' => 125000])
             ->callMountedAction()->assertHasNoActionErrors();
@@ -275,7 +283,7 @@ class DiningTest extends TestCase
             ->mountAction('editDiner', ['diner' => $eva->id])
             ->assertSchemaStateSet(['share_mode' => 'fixed', 'fixed_amount' => '125000.00'])
             ->fillForm(['share_mode' => 'seats'])
-            ->fillForm(['seats' => 0.5, 'name' => 'Evita'])
+            ->fillForm(['seats' => 0.5, 'person_id' => self::person('Evita')])
             ->callMountedAction()->assertHasNoActionErrors();
 
         $this->assertSame([null, '0.50', 'Evita'], [$eva->fresh()->fixed_amount, $eva->fresh()->seats, $eva->fresh()->name]);
@@ -283,7 +291,7 @@ class DiningTest extends TestCase
         // A diner of another bill is not edited from here.
         $other = $this->bill()->diners()->firstOrFail();
         Livewire::test(BillSplitPage::class, ['record' => $bill->id])
-            ->callAction(TestAction::make('editDiner')->arguments(['diner' => $other->id]), ['name' => 'Intruso', 'pays' => true]);
+            ->callAction(TestAction::make('editDiner')->arguments(['diner' => $other->id]), ['person_id' => self::person('Intruso'), 'pays' => true]);
         $this->assertSame('Ana', $other->fresh()->name);
     }
 
@@ -321,9 +329,9 @@ class DiningTest extends TestCase
             ->fillForm([
                 'name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => 300000,
                 'diners' => [
-                    ['name' => 'Ana', 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
-                    ['name' => 'Beto', 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
-                    ['name' => 'Caro', 'pays' => true, 'share_mode' => 'fixed', 'fixed_amount' => 80000],
+                    ['person_id' => self::person('Ana'), 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
+                    ['person_id' => self::person('Beto'), 'pays' => true, 'share_mode' => 'seats', 'seats' => 1],
+                    ['person_id' => self::person('Caro'), 'pays' => true, 'share_mode' => 'fixed', 'fixed_amount' => 80000],
                 ],
             ])
             ->call('create')
@@ -364,7 +372,7 @@ class DiningTest extends TestCase
 
         // Typed the way the field's mask writes it; the 10 % button reads it and answers in kind.
         $page = Livewire::test(CreateBill::class)
-            ->fillForm(['name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => '1.250.500,50', 'diners' => [['name' => 'Ana', 'pays' => true]]])
+            ->fillForm(['name' => 'Asadero', 'eaten_on' => '2026-12-10', 'amount' => '1.250.500,50', 'diners' => [['person_id' => self::person('Ana'), 'pays' => true]]])
             ->callAction(TestAction::make('tipTenPercent')->schemaComponent('tip'));
 
         $this->assertSame('125.050,05', $page->get('data.tip'));
@@ -496,7 +504,7 @@ class DiningTest extends TestCase
         Livewire::test(CreateBill::class)
             ->fillForm([
                 'name' => 'Trattoria', 'kind' => 'itemized', 'eaten_on' => '2026-12-08', 'amount' => 90000, 'tip' => 0,
-                'diners' => [['name' => 'Ana', 'pays' => true], ['name' => 'Beto', 'pays' => true]],
+                'diners' => [['person_id' => self::person('Ana'), 'pays' => true], ['person_id' => self::person('Beto'), 'pays' => true]],
             ])
             ->call('create')
             ->assertHasNoFormErrors()

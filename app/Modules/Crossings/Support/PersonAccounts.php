@@ -2,11 +2,10 @@
 
 namespace App\Modules\Crossings\Support;
 
+use App\Models\Person;
 use App\Modules\Crossings\Filament\Resources\Crossings\CrossingResource;
 use App\Modules\Crossings\Models\Crossing;
-use App\Modules\Crossings\Models\Member;
 use App\Modules\Crossings\Models\Payment;
-use App\Modules\Crossings\Models\Person;
 use App\Support\Accounts\EventSources;
 use App\Support\Accounts\GeneralAccount;
 use App\Support\Accounts\GeneralAccounts;
@@ -18,9 +17,9 @@ final class PersonAccounts implements GeneralAccounts
 {
     public function __construct(private readonly EventSources $sources) {}
 
-    public function forMember(string $source, int $memberId): ?GeneralAccount
+    public function forPerson(?int $personId): ?GeneralAccount
     {
-        $person = Member::where('source', $source)->where('member_id', $memberId)->first()?->person;
+        $person = $personId ? Person::find($personId) : null;
 
         return $person ? $this->for($person) : null;
     }
@@ -45,13 +44,9 @@ final class PersonAccounts implements GeneralAccounts
 
         $totals = $events = $payments = $lines = [];
 
-        // Usually one member per event; two when somebody also keeps the common fund.
-        foreach ($person->members()->get()->groupBy(fn (Member $m): string => $m->source.':'.$m->event_id) as $key => $members) {
-            $event = $this->sources->find($members[0]->source, $members[0]->event_id);
-            $mine = $event ? array_intersect_key($event->members, array_flip($members->pluck('member_id')->all())) : [];
-            if ($mine === []) {
-                continue;
-            }
+        foreach ($this->sources->of($person->id) as $key => $event) {
+            // Usually one member per event; two when somebody also keeps the common fund.
+            $mine = array_filter($event->members, fn (array $m): bool => $m['person'] === $person->id);
 
             $cents = array_sum(array_column($mine, 'cents'));
             $totals[$event->currency] = ($totals[$event->currency] ?? 0) + $cents;
@@ -110,16 +105,15 @@ final class PersonAccounts implements GeneralAccounts
     /** @return array<int, array<string, int>> person id => currency => cents, in one pass over every event */
     public function balances(): array
     {
-        $people = Member::all()->mapWithKeys(fn (Member $m): array => ["{$m->source}:{$m->member_id}" => $m->person_id]);
         $balances = [];
         $add = function (int $person, string $currency, int $cents) use (&$balances): void {
             $balances[$person][$currency] = ($balances[$person][$currency] ?? 0) + $cents;
         };
 
         foreach ($this->sources->all() as $event) {
-            foreach ($event->members as $id => $member) {
-                if ($person = $people["{$event->source}:{$id}"] ?? null) {
-                    $add($person, $event->currency, $member['cents']);
+            foreach ($event->members as $member) {
+                if ($member['person']) {
+                    $add($member['person'], $event->currency, $member['cents']);
                 }
             }
         }

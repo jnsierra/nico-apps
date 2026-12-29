@@ -2,35 +2,16 @@
 
 namespace App\Modules\Crossings\Support;
 
-use App\Modules\Crossings\Models\Member;
-use App\Modules\Crossings\Models\Person;
+use App\Models\Person;
 use App\Support\Accounts\EventAccount;
 use App\Support\Accounts\EventSources;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
-/** Who each participant of each event is. */
+/** Says who the participants of an event are, for those from before there was a list of people. */
 final class Mapping
 {
     /** What a form sends instead of a person's id: a new person with the name used in the event. */
     public const NEW = 'new';
-
-    /** @return array<int, int> member id => person id */
-    public static function of(EventAccount $event): array
-    {
-        return Member::where('source', $event->source)->where('event_id', $event->id)->pluck('person_id', 'member_id')->all();
-    }
-
-    /** The person with that name, whatever the accents and capitals. */
-    public static function byName(string $name): ?int
-    {
-        return Person::pluck('name', 'id')->search(fn (string $other): bool => self::plain($other) === self::plain($name)) ?: null;
-    }
-
-    private static function plain(string $name): string
-    {
-        return Str::of($name)->ascii()->lower()->squish()->toString();
-    }
 
     /** @param  array<int, mixed>  $choices  member id => person id, NEW, or blank for nobody */
     public static function save(EventAccount $event, array $choices): void
@@ -42,13 +23,11 @@ final class Mapping
                 }
 
                 $person = $choices[$id] === self::NEW
-                    ? self::byName($member['name']) ?? Person::create(['name' => trim($member['name'])])->id
-                    : $choices[$id];
+                    ? Person::byName($member['name']) ?? Person::create(['name' => trim($member['name'])])->id
+                    : (filled($choices[$id]) ? (int) $choices[$id] : null);
 
-                if (blank($person)) {
-                    Member::where('source', $event->source)->where('member_id', $id)->delete();
-                } else {
-                    Member::updateOrCreate(['source' => $event->source, 'member_id' => $id], ['event_id' => $event->id, 'person_id' => (int) $person]);
+                if ($person !== $member['person']) {
+                    app(EventSources::class)->sources()[$event->source]->assign($id, $person);
                 }
             }
         });
@@ -64,7 +43,16 @@ final class Mapping
     {
         $count = 0;
         foreach (app(EventSources::class)->all() as $event) {
-            $missing = array_filter(array_diff_key($event->members, self::of($event)), fn (array $m): bool => ! $m['fund']);
+            $taken = array_filter(array_column($event->members, 'person'));
+            $missing = [];
+            foreach ($event->members as $id => $member) {
+                // Two people with the same name in one event are not the same person: only the first is guessed.
+                $key = Person::byName($member['name']) ?? mb_strtolower($member['name']);
+                if (! $member['fund'] && ! $member['person'] && ! in_array($key, $taken, true)) {
+                    $missing[$id] = $member;
+                    $taken[] = $key;
+                }
+            }
             self::save($event, array_map(fn (): string => self::NEW, $missing));
             $count += count($missing);
         }

@@ -51,11 +51,33 @@ final class TripEvents implements EventSource
                 'cents' => $settlement->balance[$p->id],
                 'detail' => 'Pagado: '.$money($settlement->paid[$p->id]).' · Parte: '.$money($settlement->share[$p->id]),
                 'fund' => $p->is_fund,
+                'person' => $p->person_id,
             ]])->all(),
             null,
             $trip->proposals()->pending()->count(),
             TripResource::getUrl('settlement', ['record' => $trip]),
         );
+    }
+
+    public function eventsOf(int $personId): array
+    {
+        return Participant::where('person_id', $personId)->distinct()->pluck('trip_id')->all();
+    }
+
+    public function assign(int $memberId, ?int $personId): void
+    {
+        // The model takes the name from the person.
+        Participant::findOrFail($memberId)->update(['person_id' => $personId]);
+    }
+
+    public function rename(int $personId, string $name): void
+    {
+        Participant::where('person_id', $personId)->where('is_fund', false)->update(['name' => $name]);
+    }
+
+    public function unassigned(): int
+    {
+        return Participant::whereNull('person_id')->where('is_fund', false)->count();
     }
 
     public function settle(int $eventId, int $crossingId, CarbonInterface $date): void

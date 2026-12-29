@@ -50,6 +50,7 @@ final class DiningEvents implements EventSource
                 'cents' => $accounts->rows[$diner->id]['balance'],
                 'detail' => 'Pagado: '.Money::format($accounts->rows[$diner->id]['paid']).' · Parte: '.Money::format($accounts->rows[$diner->id]['due']),
                 'fund' => false,
+                'person' => $diner->person_id,
             ]])->all(),
             // Only debts between people can be crossed: until the restaurant is paid, part of it is owed to it.
             match (true) {
@@ -61,6 +62,27 @@ final class DiningEvents implements EventSource
             0,
             BillResource::getUrl('split', ['record' => $bill]),
         );
+    }
+
+    public function eventsOf(int $personId): array
+    {
+        return Diner::where('person_id', $personId)->distinct()->pluck('bill_id')->all();
+    }
+
+    public function assign(int $memberId, ?int $personId): void
+    {
+        // The model takes the name from the person.
+        Diner::findOrFail($memberId)->update(['person_id' => $personId]);
+    }
+
+    public function rename(int $personId, string $name): void
+    {
+        Diner::where('person_id', $personId)->update(['name' => $name]);
+    }
+
+    public function unassigned(): int
+    {
+        return Diner::whereNull('person_id')->count();
     }
 
     public function settle(int $eventId, int $crossingId, CarbonInterface $date): void

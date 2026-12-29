@@ -2,22 +2,25 @@
 
 namespace Tests\Feature;
 
+use App\Models\Person;
 use App\Models\User;
 use App\Modules\Crossings\Filament\Pages\MappingPage;
 use App\Modules\Crossings\Filament\Resources\Crossings\Pages\ListCrossings;
 use App\Modules\Crossings\Filament\Resources\Crossings\Pages\ViewCrossing;
 use App\Modules\Crossings\Filament\Resources\People\Pages\ManagePeople;
 use App\Modules\Crossings\Models\Crossing;
-use App\Modules\Crossings\Models\Member;
-use App\Modules\Crossings\Models\Person;
 use App\Modules\Crossings\Support\CrossingAccounts;
 use App\Modules\Crossings\Support\Mapping;
 use App\Modules\Crossings\Support\PersonAccounts;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Trips\Enums\ExpenseCategory;
+use App\Modules\Trips\Filament\Resources\Trips\Pages\CreateTrip;
+use App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip;
+use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\ParticipantsRelationManager;
 use App\Modules\Trips\Models\Expense;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Accounts\EventSources;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -83,12 +86,12 @@ class CrossingsTest extends TestCase
     {
         $crossing = $this->crossing($this->trip());
 
-        foreach (['/cruces', '/cruces/personas', '/cruces/participantes', "/cruces/{$crossing->id}/cuentas"] as $path) {
+        foreach (['/cruces', '/personas', '/cruces/participantes', "/cruces/{$crossing->id}/cuentas"] as $path) {
             $this->get($path)->assertRedirect('/login');
         }
 
         $this->actingAs(User::factory()->create());
-        foreach (['/cruces', '/cruces/personas', '/cruces/participantes', "/cruces/{$crossing->id}/cuentas"] as $path) {
+        foreach (['/cruces', '/personas', '/cruces/participantes', "/cruces/{$crossing->id}/cuentas"] as $path) {
             $this->get($path)->assertOk();
         }
         $this->get('/cruces/participantes')->assertSee('Paseo')->assertSee(self::money('Debe $ 100.000'));
@@ -117,7 +120,7 @@ class CrossingsTest extends TestCase
             ->setActionData(['members' => [$ids['Nelson'] => Mapping::NEW, $ids['Eliana'] => $nena->id, $ids['Carol'] => null]])
             ->callMountedAction()->assertHasNoActionErrors();
 
-        $this->assertSame([$ids['Nelson'] => $this->person('Nelson'), $ids['Eliana'] => $nena->id], Member::pluck('person_id', 'member_id')->all());
+        $this->assertSame(['Nelson' => $this->person('Nelson'), 'La Nena' => $nena->id, 'Carol' => null], $trip->participants()->pluck('person_id', 'name')->all());
     }
 
     public function test_a_crossing_is_created_with_events_that_are_not_at_zero(): void
@@ -230,7 +233,7 @@ class CrossingsTest extends TestCase
         $this->actingAs(User::factory()->create());
         $trip = $this->trip();
         $crossing = $this->crossing($trip);
-        Person::where('name', 'Carol')->firstOrFail()->delete();
+        $trip->participants()->where('name', 'Carol')->update(['person_id' => null]);
 
         $accounts = CrossingAccounts::for($crossing);
         $this->assertSame([], $accounts->transfers);
@@ -246,7 +249,8 @@ class CrossingsTest extends TestCase
         $crossing = $this->crossing($trip);
         $this->assertStringContainsString('Fondo común', CrossingAccounts::for($crossing)->problems[0]);
 
-        Member::create(['person_id' => $this->person('Eliana'), 'source' => 'trip', 'event_id' => $trip->id, 'member_id' => $fund->id]);
+        $fund->update(['person_id' => $this->person('Eliana')]);
+        $this->assertSame('Fondo común', $fund->fresh()->name);
         $this->assertSame(-15000000, CrossingAccounts::for($crossing)->balance[$this->person('Eliana')]);
     }
 
@@ -289,5 +293,47 @@ class CrossingsTest extends TestCase
         $carol->disableAccess();
         $this->get($path)->assertNotFound();
         $this->get('/g/'.str_repeat('a', 40))->assertNotFound();
+    }
+
+    public function test_a_trip_is_created_picking_from_the_list_of_people(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $ids = array_map(fn (string $name): int => Person::create(['name' => $name])->id, ['Nicolás', 'Eliana', 'Carol']);
+        Trip::create(['name' => 'Viejo'])->participants()->create(['person_id' => $ids[0], 'is_me' => true]);
+
+        Livewire::test(CreateTrip::class)->fillForm(['name' => 'Cena', 'people' => [$ids[0], $ids[1]]])->call('create')->assertHasNoFormErrors();
+        $trip = Trip::where('name', 'Cena')->firstOrFail();
+        $this->assertSame(['Nicolás' => $ids[0], 'Eliana' => $ids[1]], $trip->participants()->pluck('person_id', 'name')->all());
+        $this->assertTrue($trip->participants()->first()->is_me);
+
+        // Nobody is twice in the same event.
+        $tab = fn () => Livewire::test(ParticipantsRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class]);
+        $tab()->callAction(TestAction::make('create')->table(), ['person_id' => $ids[1], 'weight' => 1])->assertHasActionErrors(['person_id']);
+        $tab()->callAction(TestAction::make('create')->table(), ['person_id' => $ids[2], 'weight' => 1])->assertHasNoActionErrors();
+        $this->assertSame(3, $trip->people()->count());
+    }
+
+    public function test_a_new_name_in_the_list_reaches_every_event_and_whoever_is_in_one_stays(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $trip = $this->trip();
+        $bill = $this->bill();
+        Mapping::byNames();
+        $carol = Person::where('name', 'Carol')->firstOrFail();
+        $this->assertSame('Carol', $bill->diners()->get()->last()->name); // it was "carol"
+
+        Livewire::test(ManagePeople::class)->callAction(TestAction::make('edit')->table($carol), ['name' => 'Carolina'])->assertHasNoActionErrors()
+            ->assertActionHidden(TestAction::make('delete')->table($carol));
+        $this->assertTrue($trip->participants()->where('name', 'Carolina')->exists());
+        $this->assertTrue($bill->diners()->where('name', 'Carolina')->exists());
+    }
+
+    public function test_two_participants_with_one_name_are_not_taken_for_the_same_person(): void
+    {
+        $trip = $this->trip();
+        $trip->participants()->create(['name' => 'Carol']);
+
+        $this->assertSame(3, Mapping::byNames());
+        $this->assertSame(1, $trip->people()->whereNull('person_id')->count());
     }
 }

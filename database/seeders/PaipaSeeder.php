@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Person;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\PaymentMethod;
 use App\Modules\Trips\Models\Expense;
@@ -33,7 +34,7 @@ class PaipaSeeder extends Seeder
 
         $people = [];
         foreach ([['Nicolás', 2, true], ['Diana', 2.25, false], ['Nelson', 1.25, false], ['Eliana', 1.25, false], ['Carol', 1.25, false]] as [$name, $weight, $isMe]) {
-            $people[$name] = $trip->participants()->create(['name' => $name, 'weight' => $weight, 'is_me' => $isMe]);
+            $people[$name] = $trip->participants()->create(['person_id' => Person::firstOrCreate(['name' => $name])->id, 'weight' => $weight, 'is_me' => $isMe]);
         }
 
         $expenses = [

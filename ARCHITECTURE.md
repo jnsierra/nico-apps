@@ -71,16 +71,17 @@ app/
     Filament/Support/OwnerField.php      el campo y el filtro "De quién es" (una persona o todos)
     Filament/Support/ImportAction.php    el botón «Importar» de gastos y de presupuesto
   Modules/Crossings/                     cruce de cuentas entre eventos (namespace App\Modules\Crossings)
-    Models/{Person,Member}.php           la misma persona en varios eventos; quién es cada participante
     Models/{Crossing,CrossingEvent}.php  un cruce y sus eventos; closeIfSettled(), reopen()
     Models/{Choice,Payment}.php          a quién le paga alguien (sin valor); plata que se movió
     Support/CrossingPlan.php             quién le paga a quién, con las menos transferencias (puro, sin BD)
     Support/CrossingAccounts.php         saldos de un cruce, leídos de sus eventos
     Support/PersonAccounts.php           la cuenta general de una persona; implementa GeneralAccounts
-    Support/Mapping.php                  guardar quién es quién, y proponerlo por nombre
+    Support/Mapping.php                  unir con la lista de personas lo de antes de que existiera
     Http/PersonLinkController.php        /g/{token}
     Filament/Pages/MappingPage.php       /cruces/participantes
     Filament/Resources/{Crossings,People}/  cruces; personas, su saldo y su enlace
+  Models/Person.php                      la lista de personas de la app: de ahí eligen viajes, eventos y cuentas
+  Filament/Support/PersonSelect.php      el campo para elegir una persona de la lista
   Support/Accounts/                      cómo se hablan Cruces y los módulos con eventos (interfaces y datos)
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
   Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
@@ -176,7 +177,8 @@ el mismo usuario.
 | `/h/{token}?mes=2026-06` | Resumen del mes del hogar y sus gastos, solo lectura | Quien tenga el enlace de esa persona |
 | `POST /h/{token}/gastos`, `/retirar/{id}` | Enviar un gasto por aprobar, o retirarlo | Ídem (sin CSRF, 10/min por enlace) |
 | `/cruces`, `/cruces/{id}/cuentas` | Cruces; quién le paga a quién en uno | Sesión |
-| `/cruces/participantes`, `/cruces/personas` | Quién es quién en cada evento; personas y su saldo general | Sesión |
+| `/personas` | La lista de personas de la app, su saldo general y su enlace | Sesión |
+| `/cruces/participantes` | Unir o corregir quién es quién en cada evento | Sesión |
 | `/g/{token}` | Cuenta general de una persona, solo lectura | Quien tenga el enlace de esa persona |
 | `/up` | Estado de la app (Laravel) | Público |
 
@@ -776,10 +778,14 @@ entre todos y cada quien hace, si se puede, una sola transferencia a una sola pe
 
 ### Quién es quién
 
-Los participantes de un viaje y los comensales son nombres sueltos en cada evento. `crossing_people` es la persona
-y `crossing_members` dice quién es ella en cada uno (`source` + `event_id` + `member_id`, sin llave foránea porque
-las tablas son de otros módulos: lo que ya no existe se ignora al leer). Se llena a mano por evento o con «Mapear por
-nombre», que no distingue tildes ni mayúsculas. El fondo común se asigna a quien guarda la plata, y nunca solo.
+`people` es una sola lista para toda la app. `trip_participants.person_id` y `dining_diners.person_id` dicen quién es cada
+uno; en los formularios solo se elige de la lista y nadie está dos veces en un evento. El `name` de cada fila es una
+copia del de la persona: la pone el modelo al guardar, y al renombrar a la persona cambia en todos sus eventos. Una
+persona que está en un evento no se puede borrar (`RESTRICT`).
+
+Lo creado antes de la lista tiene `person_id` nulo y sigue funcionando; se une en `/cruces/participantes`, a mano o con
+«Mapear por nombre» (sin distinguir tildes ni mayúsculas). No lo hace la migración, porque el mismo nombre no prueba
+que sea la misma persona. En el fondo común, `person_id` es quien guarda la plata: se pone ahí mismo, nunca solo.
 
 ### Cómo se hablan los módulos
 
@@ -811,7 +817,7 @@ plata de otro, se dice con «Cambiar a quién».
 - `/p/{token}` agrega «Tu cuenta general»: el total, a quién le paga en los cruces abiertos y su saldo en los otros
   eventos. Solo sale si ese participante está mapeado. Mientras el viaje esté en un cruce, sus líneas no ofrecen
   «Ya pagué», para que nadie pague dos veces.
-- `/g/{token}` (`crossing_people.access_token`) es lo mismo para una persona, con todos sus eventos, y sirve para quien
+- `/g/{token}` (`people.access_token`) es lo mismo para una persona, con todos sus eventos, y sirve para quien
   solo ha estado en restaurantes. Solo lectura, con las mismas reglas de los demás enlaces.
 
 ## Acceso

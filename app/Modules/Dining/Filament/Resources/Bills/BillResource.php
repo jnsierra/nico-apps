@@ -3,6 +3,8 @@
 namespace App\Modules\Dining\Filament\Resources\Bills;
 
 use App\Filament\Support\MoneyInput;
+use App\Filament\Support\PersonSelect;
+use App\Models\Person;
 use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\CreateBill;
@@ -10,6 +12,7 @@ use App\Modules\Dining\Filament\Resources\Bills\Pages\EditBill;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\ListBills;
 use App\Modules\Dining\Filament\Resources\Bills\RelationManagers\ItemsRelationManager;
 use App\Modules\Dining\Models\Bill;
+use App\Modules\Dining\Models\Diner;
 use App\Support\Money;
 use BackedEnum;
 use Closure;
@@ -97,7 +100,7 @@ class BillResource extends Resource
                             // A field that is not shown sends nothing: dinerData() says what that means.
                             ->mutateRelationshipDataBeforeCreateUsing(fn (array $data): array => self::dinerData($data))
                             ->mutateRelationshipDataBeforeSaveUsing(fn (array $data): array => self::dinerData($data))
-                            ->itemLabel(fn (array $state): ?string => $state['name'] ?? null)
+                            ->itemLabel(fn (array $state): ?string => filled($state['person_id'] ?? null) ? Person::find($state['person_id'])?->name : null)
                             ->addActionLabel('Agregar comensal')
                             ->defaultItems(2)
                             ->minItems(1),
@@ -115,14 +118,21 @@ class BillResource extends Resource
      * How they pay is one of two fields, by seats or a fixed amount; an itemized bill has neither.
      *
      * @param  Closure(Get): bool  $itemized  whether the bill being edited is itemized
+     * @param  Closure|null  $taken  the people already at the table, when it is one diner alone and not the whole list
      * @return list<Component>
      */
-    public static function dinerFields(Closure $itemized): array
+    public static function dinerFields(Closure $itemized, ?Closure $taken = null): array
     {
         $mode = fn (Get $get): string => $get('share_mode') === 'fixed' ? 'fixed' : 'seats';
 
         return [
-            TextInput::make('name')->label('Nombre')->required()->maxLength(80)->columnSpan(2),
+            ($taken ? PersonSelect::make(taken: $taken) : PersonSelect::make()->disableOptionsWhenSelectedInSiblingRepeaterItems()->distinct())
+                ->columnSpan(2)
+                // From before there was a list: proposed by name when there is somebody, and the bill can
+                // still be saved when there is not.
+                ->required(fn (mixed $record): bool => ! $record instanceof Diner || (bool) $record->person_id)
+                ->helperText(fn (mixed $record): ?string => $record instanceof Diner && ! $record->person_id ? "Estaba escrito como «{$record->name}»." : null)
+                ->afterStateHydrated(fn (Select $component, mixed $record, mixed $state) => $state || ! $record instanceof Diner ?: $component->state(Person::byName($record->name))),
             Toggle::make('pays')->label('Paga')->default(true)->inline(false),
             Select::make('share_mode')->label('Cómo paga')
                 ->options(['seats' => 'Por cupos', 'fixed' => 'Valor fijo'])

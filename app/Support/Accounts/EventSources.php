@@ -35,6 +35,20 @@ final class EventSources
         return $events;
     }
 
+    /** @return array<string, EventAccount> the events of one person */
+    public function of(int $personId): array
+    {
+        $events = [];
+        foreach ($this->sources as $source) {
+            foreach ($source->eventsOf($personId) as $id) {
+                $event = $source->find($id);
+                $events[$event->key()] = $event;
+            }
+        }
+
+        return $events;
+    }
+
     public function find(string $source, int $eventId): ?EventAccount
     {
         return ($this->sources[$source] ?? null)?->find($eventId);

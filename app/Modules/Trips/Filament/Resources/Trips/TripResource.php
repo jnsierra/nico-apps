@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips;
 
+use App\Filament\Support\PersonSelect;
 use App\Modules\Trips\Enums\TripKind;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\CreateTrip;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip;
@@ -95,6 +96,10 @@ class TripResource extends Resource
                             ->required()
                             ->selectablePlaceholder(false)
                             ->disabled(fn (?Trip $record): bool => (bool) $record?->expenses()->exists()),
+                        // Only when creating: afterwards, in «Participantes», each with what they pay for.
+                        PersonSelect::make('people')->label('Quiénes van')->multiple()->hiddenOn('edit')
+                            ->helperText('Elígelos de tu lista de personas. Cada una cuenta por 1; después puedes cambiarlo en «Participantes».')
+                            ->columnSpanFull(),
                         Textarea::make('notes')->label('Notas')->rows(3)->maxLength(5000)->columnSpanFull(),
                     ]),
             ]);

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Person;
 use App\Models\User;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\SplitMode;
@@ -486,7 +487,7 @@ class TripsTest extends TestCase
 
         foreach ([['Ana', 1, true], ['Beto', 2, false]] as [$name, $weight, $isMe]) {
             $manager(ParticipantsRelationManager::class)
-                ->callAction(TestAction::make('create')->table(), ['name' => $name, 'weight' => $weight, 'is_me' => $isMe])
+                ->callAction(TestAction::make('create')->table(), ['person_id' => Person::create(['name' => $name])->id, 'weight' => $weight, 'is_me' => $isMe])
                 ->assertHasNoActionErrors();
         }
         $ana = $this->person($trip, 'Ana');

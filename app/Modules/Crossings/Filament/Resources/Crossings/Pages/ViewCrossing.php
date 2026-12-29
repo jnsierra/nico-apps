@@ -3,10 +3,10 @@
 namespace App\Modules\Crossings\Filament\Resources\Crossings\Pages;
 
 use App\Filament\Support\MoneyInput;
+use App\Models\Person;
 use App\Modules\Crossings\Filament\Pages\MappingPage;
 use App\Modules\Crossings\Filament\Resources\Crossings\CrossingResource;
 use App\Modules\Crossings\Models\Crossing;
-use App\Modules\Crossings\Models\Person;
 use App\Modules\Crossings\Support\CrossingAccounts;
 use App\Support\Money;
 use Filament\Actions\Action;

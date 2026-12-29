@@ -3,7 +3,7 @@
         @foreach ($accounts->problems as $problem)
             <p class="trip-notice">
                 <span>{{ $problem }}</span>
-                <a href="{{ $mappingUrl }}">Participantes por evento</a>
+                <a href="{{ $mappingUrl }}">Quién es quién por evento</a>
             </p>
         @endforeach
         @if ($crossing->isOpen())

@@ -2,6 +2,8 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
+use App\Filament\Support\PersonSelect;
+use App\Models\Person;
 use App\Modules\Trips\Models\Participant;
 use App\Support\Money;
 use Filament\Actions\Action;
@@ -37,7 +39,11 @@ class ParticipantsRelationManager extends RelationManager
     public function form(Schema $schema): Schema
     {
         return $schema->columns(1)->components([
-            TextInput::make('name')->label('Nombre')->required()->maxLength(80),
+            PersonSelect::make(taken: fn (?Participant $record): array => $this->getOwnerRecord()->people()->whereNotNull('person_id')
+                ->when($record, fn ($query) => $query->whereKeyNot($record->id))->pluck('person_id')->all())
+                ->required()
+                // From before there was a list: proposed by name, saved only if the form is.
+                ->afterStateHydrated(fn (Select $component, ?Participant $record, mixed $state) => $state || ! $record ?: $component->state(Person::byName($record->name))),
             TextInput::make('weight')
                 ->label('Personas')
                 ->helperText('Por cuántas personas paga. Ejemplos: 1 · 2 (pareja) · 2,25 (pareja y un niño que cuenta 25 %).')
