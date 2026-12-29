@@ -149,7 +149,7 @@ class Expense extends Model
 
         // The fund can pay too, so every participant counts, not only the people.
         if (array_diff(array_keys($paid), $this->trip->participants()->pluck('id')->all())) {
-            throw new DomainException('Alguno de los que pagaron ya no es participante del viaje.');
+            throw new DomainException("Alguno de los que pagaron ya no es participante del {$this->trip->kind->noun()}.");
         }
         if (array_sum($paid) !== ($total = Money::toCents($this->amount))) {
             throw new DomainException(Split::payersMismatch(array_sum($paid), $total, $this->currency ?: $this->trip->base_currency));

@@ -2,7 +2,6 @@
 
 namespace App\Modules\Trips\Http;
 
-use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Proposal;
@@ -57,7 +56,7 @@ class ParticipantStatementController
             'description' => ['required', 'string', 'max:120'],
             'paid_by' => ['required', Rule::in(array_keys($everyone))],
             'payers' => ['nullable', 'array'],
-            'category' => ['required', Rule::enum(ExpenseCategory::class)],
+            'category' => ['required', Rule::in(array_keys($trip->categoryOptions()))],
             'split' => ['required', 'array'],
         ] + self::common(), [
             'split.required' => self::NOBODY,

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
-    <title>{{ $summary->trip->name }} · Gastos del viaje</title>
+    <title>{{ $summary->trip->name }} · Gastos del {{ $summary->trip->kind->noun() }}</title>
     <link rel="stylesheet" href="{{ asset('trips.css') }}?v={{ \App\Providers\Filament\AppPanelProvider::TRIPS_CSS_VERSION }}">
 </head>
 <body class="trip-public">

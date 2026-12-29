@@ -46,7 +46,7 @@ class EditTrip extends EditRecord
 
     public function getContentTabLabel(): ?string
     {
-        return 'Datos del viaje';
+        return 'Datos del '.$this->getRecord()->kind->noun();
     }
 
     public function getContentTabPosition(): ?ContentTabPosition
@@ -58,7 +58,7 @@ class EditTrip extends EditRecord
     {
         return [
             DeleteAction::make()
-                ->modalHeading('Borrar el viaje')
+                ->modalHeading(fn (): string => 'Borrar el '.$this->getRecord()->kind->noun())
                 ->modalDescription('Se borran también sus participantes, gastos y pagos. No se puede deshacer.'),
         ];
     }

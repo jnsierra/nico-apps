@@ -85,6 +85,7 @@ database/
   migrations/2026_12_12_000001_*         split_mode en gastos, reparto con montos, is_fund en participantes
   migrations/2026_12_12_000002_*         access_token en participantes y trip_proposals
   migrations/2026_12_23_000001_*         trip_expense_payers y payers en trip_proposals
+  migrations/2026_12_29_000001_*         kind en trips (viaje o evento)
   migrations/2026_12_12_000003_*         tablas del módulo de restaurante (dining_…)
   migrations/2026_12_12_000004_*         tablas del módulo de presupuesto (budget_…)
   migrations/2026_12_12_000005_*         dining_payments; quita la marca has_paid de los comensales
@@ -172,6 +173,7 @@ cuánto le corresponde a cada uno y quién le debe a quién.
 erDiagram
   trips {
     string name
+    string kind "trip | event"
     date start_date "nullable"
     date end_date "nullable"
     char base_currency "COP por defecto; no cambia si ya hay gastos"
@@ -263,6 +265,10 @@ erDiagram
   es el número de cada fila: **personas** (`weights`), **valor exacto** en la moneda del gasto (`amounts`,
   deben sumar el gasto) o **porcentaje** (`percent`, deben sumar 100). Para el cálculo los tres son lo
   mismo: el gasto se divide en proporción a esos números, así que `Settlement` no distingue modos.
+- **Viaje o evento.** `trips.kind` (`TripKind`) dice de qué son las cuentas. Cambia las palabras («Total del
+  evento»), las categorías que se ofrecen y las fechas (un evento tiene una sola: al guardarlo, `end_date` queda
+  nulo). El cálculo es el mismo. El tipo se puede cambiar después: `Trip::categoryOptions()` ofrece también las
+  categorías que ya estén en uso, para que un gasto viejo se pueda seguir editando.
 - **Quién pagó un gasto.** Sin filas en `trip_expense_payers`, todo lo pagó `paid_by_id`. Con filas (dos o
   más, deben sumar el gasto) cada quien puso lo suyo, y `paid_by_id` queda en quien más puso.
   `Expense::paidCents()` da lo de cada uno en la moneda del viaje, y es lo que recibe `Settlement`.

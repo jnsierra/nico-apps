@@ -55,7 +55,7 @@ class ParticipantsRelationManager extends RelationManager
             ->paginated(false)
             ->columns([
                 TextColumn::make('name')->label('Nombre')->weight('medium')
-                    ->description(fn (Participant $record): ?string => $record->is_fund ? 'Bolsa del viaje: recibe aportes y paga gastos' : null),
+                    ->description(fn (Participant $record): ?string => $record->is_fund ? "Bolsa del {$this->getOwnerRecord()->kind->noun()}: recibe aportes y paga gastos" : null),
                 TextColumn::make('weight')->label('Personas')
                     ->formatStateUsing(fn (Participant $record, $state): string => $record->is_fund ? '—' : Money::formatWeight(Money::scale($state, 2))),
                 IconColumn::make('is_me')->label('Soy yo')->boolean()->falseIcon(null),
@@ -79,7 +79,7 @@ class ParticipantsRelationManager extends RelationManager
                         ->label(fn (Participant $record): string => $record->access_token ? 'Ver enlace' : 'Crear enlace')
                         ->icon(Heroicon::OutlinedLink)
                         ->modalHeading(fn (Participant $record): string => "Enlace de {$record->name}")
-                        ->modalDescription('Quien lo abra ve la cuenta de esta persona y el resumen del viaje, y puede registrar gastos y avisar pagos a su nombre. Nada entra a las cuentas hasta que lo apruebes.')
+                        ->modalDescription(fn (): string => "Quien lo abra ve la cuenta de esta persona y el resumen del {$this->getOwnerRecord()->kind->noun()}, y puede registrar gastos y avisar pagos a su nombre. Nada entra a las cuentas hasta que lo apruebes.")
                         ->modalWidth('lg')
                         ->fillForm(fn (Participant $record): array => ['url' => $record->openAccess()])
                         ->schema([TextInput::make('url')->label('Enlace')->readOnly()->copyable(copyMessage: 'Copiado')])
@@ -110,6 +110,6 @@ class ParticipantsRelationManager extends RelationManager
                     ->hidden(fn (Participant $record): bool => $record->hasMovements()),
             ])
             ->emptyStateHeading('Sin participantes')
-            ->emptyStateDescription('Agrega a quienes van al viaje antes de registrar gastos.');
+            ->emptyStateDescription(fn (): string => "Agrega a quienes van al {$this->getOwnerRecord()->kind->noun()} antes de registrar gastos.");
     }
 }

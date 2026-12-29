@@ -101,7 +101,7 @@
             @endforeach
         </ul>
     @else
-        <p class="trip-empty">El viaje todavía no tiene participantes.</p>
+        <p class="trip-empty">El {{ $summary->trip->kind->noun() }} todavía no tiene participantes.</p>
     @endif
 </section>
 

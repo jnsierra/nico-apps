@@ -3,7 +3,6 @@
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
 use App\Filament\Support\MoneyInput;
-use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\PaymentMethod;
 use App\Modules\Trips\Enums\SplitMode;
 use App\Modules\Trips\Filament\Support\PayersField;
@@ -73,7 +72,7 @@ class ExpensesRelationManager extends RelationManager
         return $schema->columns(['sm' => 2])->components([
             TextInput::make('description')->label('Descripción')->required()->maxLength(200)->columnSpanFull(),
             DatePicker::make('spent_on')->label('Fecha')->default(fn () => today())->required(),
-            Select::make('category')->label('Categoría')->options(ExpenseCategory::class)->required(),
+            Select::make('category')->label('Categoría')->options(fn (): array => $trip->categoryOptions())->required(),
             MoneyInput::make('amount', fn (Get $get): string => $get('currency') ?: $trip->base_currency)->label('Valor')->required()->minValue(0.01)->live(onBlur: true),
             Select::make('currency')->label('Moneda')
                 ->options(array_combine(array_keys(Trip::CURRENCIES), array_keys(Trip::CURRENCIES)))
@@ -138,7 +137,7 @@ class ExpensesRelationManager extends RelationManager
             ->modifyQueryUsing(fn ($query) => $query->with(['paidBy', 'payers.participant', 'shares.participant']))
             ->columns([
                 TextColumn::make('description')->label('Gasto')->weight('medium')->wrap()->searchable()
-                    ->description(fn (Expense $record): string => $record->category->getLabel()),
+                    ->description(fn (Expense $record): string => $trip->kind->categoryLabel($record->category)),
                 TextColumn::make('spent_on')->label('Fecha')->date('j M Y')->sortable(),
                 TextColumn::make('paidBy.name')->label('Pagó')->wrap()
                     ->state(fn (Expense $record): string => $record->payersLabel())
@@ -152,7 +151,7 @@ class ExpensesRelationManager extends RelationManager
                     ->state(fn (Expense $record): string => self::splitSummary($record, $trip)),
             ])
             ->filters([
-                SelectFilter::make('category')->label('Categoría')->options(ExpenseCategory::class),
+                SelectFilter::make('category')->label('Categoría')->options(fn (): array => $trip->categoryOptions()),
                 SelectFilter::make('paid_by_id')->label('Pagó')->options(fn () => $trip->participants()->pluck('name', 'id'))
                     ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
                         ? $query

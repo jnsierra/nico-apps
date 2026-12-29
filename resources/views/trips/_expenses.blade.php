@@ -8,7 +8,7 @@
                     <div class="trip-row-main trip-row-stack">
                         <strong>{{ $expense->description }}</strong>
                         <span class="trip-muted">
-                            {{ $expense->spent_on->translatedFormat('j M Y') }} · {{ $expense->category->getLabel() }}
+                            {{ $expense->spent_on->translatedFormat('j M Y') }} · {{ $summary->trip->kind->categoryLabel($expense->category) }}
                             · pagó {{ $expense->payersLabel() }}
                         </span>
                     </div>

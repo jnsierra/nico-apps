@@ -371,7 +371,7 @@ class TripSettlement extends Page
             ->visible(fn (): bool => ! $this->trip()->fund() && $this->trip()->people()->exists())
             ->requiresConfirmation()
             ->modalHeading('Crear el fondo común')
-            ->modalDescription('Una bolsa del viaje: cada uno aporta, los gastos pueden salir del fondo y al final la app dice cuánto devolverle a cada uno o cuánto le falta poner.')
+            ->modalDescription(fn (): string => "Una bolsa del {$this->trip()->kind->noun()}: cada uno aporta, los gastos pueden salir del fondo y al final la app dice cuánto devolverle a cada uno o cuánto le falta poner.")
             ->modalSubmitActionLabel('Crear')
             ->action(fn () => $this->trip()->openFund());
     }
@@ -444,7 +444,9 @@ class TripSettlement extends Page
             ->label(fn (): string => $this->trip()->share_token ? 'Cambiar el enlace' : 'Activar enlace')
             ->icon(Heroicon::OutlinedLink)
             ->color('gray')
-            ->requiresConfirmation(fn (): bool => (bool) $this->trip()->share_token)
+            ->requiresConfirmation()
+            // Nothing to warn about when there is no link yet: switch it on with one click.
+            ->modalHidden(fn (): bool => ! $this->trip()->share_token)
             ->modalHeading('Cambiar el enlace')
             ->modalDescription('El enlace actual deja de funcionar y se crea uno nuevo. Tendrás que volver a enviarlo.')
             ->modalSubmitActionLabel('Cambiar')
@@ -459,7 +461,7 @@ class TripSettlement extends Page
             ->color('danger')
             ->requiresConfirmation()
             ->modalHeading('Apagar el enlace')
-            ->modalDescription('Quien tenga el enlace ya no podrá ver el viaje.')
+            ->modalDescription(fn (): string => "Quien tenga el enlace ya no podrá ver el {$this->trip()->kind->noun()}.")
             ->modalSubmitActionLabel('Apagar')
             ->visible(fn (): bool => (bool) $this->trip()->share_token)
             ->action(fn () => $this->trip()->disableShare());

@@ -3,7 +3,6 @@
 namespace App\Modules\Trips\Filament\Resources\Trips\RelationManagers;
 
 use App\Filament\Support\MoneyInput;
-use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\ProposalKind;
 use App\Modules\Trips\Filament\Support\PayersField;
 use App\Modules\Trips\Models\Proposal;
@@ -144,7 +143,7 @@ class ProposalsRelationManager extends RelationManager
             TextInput::make('description')->label('Descripción')->required()->maxLength(120),
             MoneyInput::make('amount', $trip->base_currency)->label("Valor ({$trip->base_currency})")->required()->minValue(0.01),
             DatePicker::make('happened_on')->label('Fecha')->required(),
-            Select::make('category')->label('Categoría')->options(ExpenseCategory::class)->required(),
+            Select::make('category')->label('Categoría')->options(fn (): array => $trip->categoryOptions())->required(),
             ...PayersField::make('from_participant_id', 'Quién pagó', $trip->participants()->pluck('name', 'id')->all(), fn (): string => $trip->base_currency),
             Section::make('Personas por las que paga cada uno')
                 ->description('En este gasto. 0 o vacío = no participa. Para valores o porcentajes, edita el gasto después de aprobarlo.')

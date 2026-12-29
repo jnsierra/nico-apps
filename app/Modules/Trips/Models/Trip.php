@@ -2,6 +2,8 @@
 
 namespace App\Modules\Trips\Models;
 
+use App\Modules\Trips\Enums\ExpenseCategory;
+use App\Modules\Trips\Enums\TripKind;
 use App\Modules\Trips\Support\Settlement;
 use App\Support\Money;
 use Carbon\CarbonInterface;
@@ -9,21 +11,29 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
+/** Accounts shared by a group: a trip or, with the same arithmetic, an event (see TripKind). */
 class Trip extends Model
 {
     public const CURRENCIES = ['COP' => 'COP · Peso colombiano', 'EUR' => 'EUR · Euro', 'USD' => 'USD · Dólar'];
 
-    protected $fillable = ['name', 'start_date', 'end_date', 'base_currency', 'notes'];
+    protected $fillable = ['name', 'kind', 'start_date', 'end_date', 'base_currency', 'notes'];
 
-    protected $attributes = ['base_currency' => 'COP'];
+    protected $attributes = ['kind' => 'trip', 'base_currency' => 'COP'];
 
     protected function casts(): array
     {
-        return ['start_date' => 'date', 'end_date' => 'date'];
+        return ['kind' => TripKind::class, 'start_date' => 'date', 'end_date' => 'date'];
     }
 
     protected static function booted(): void
     {
+        // An event is one day: a leftover end date would show it as a range.
+        static::saving(function (Trip $trip): void {
+            if ($trip->kind === TripKind::Event) {
+                $trip->end_date = null;
+            }
+        });
+
         // Expenses and payments point at participants with RESTRICT, and the database does not promise
         // an order for its own cascades: delete the movements first.
         static::deleting(function (Trip $trip): void {
@@ -127,6 +137,22 @@ class Trip extends Model
         arsort($totals);
 
         return $totals;
+    }
+
+    /**
+     * Categories to choose from: those of its kind, plus any it already uses, so that nothing typed before
+     * changing the kind is left without its option.
+     *
+     * @return array<string, string> value => label
+     */
+    public function categoryOptions(): array
+    {
+        $used = $this->expenses()->toBase()->distinct()->pluck('category')
+            ->merge($this->proposals()->pending()->toBase()->whereNotNull('category')->distinct()->pluck('category'))
+            ->map(fn (string $value): ExpenseCategory => ExpenseCategory::from($value));
+
+        return collect($this->kind->categories())->merge($used)
+            ->mapWithKeys(fn (ExpenseCategory $c): array => [$c->value => $this->kind->categoryLabel($c)])->all();
     }
 
     /** Sum of the weights: the "people" the trip is divided by. In hundredths. */

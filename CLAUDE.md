@@ -34,6 +34,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   persona del hogar ve el mes y envía gastos que el dueño aprueba en «Por aprobar».
 - **Viajes, pagos y fechas:** un gasto pagado entre varios (hecho y publicado, 2026-12-24) y estado de cuenta a
   una fecha, en la liquidación y en el enlace personal (hecho y publicado, 2026-12-24).
+- **Viajes y eventos (hecho y publicado, 2026-12-29):** el mismo módulo lleva un evento (una cena, una
+  fiesta): tipo Viaje / Evento, una sola fecha y categorías propias.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -104,6 +106,9 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
 - Un gasto de Viajes lo pueden pagar varios (`trip_expense_payers`, en la moneda del gasto; sin filas, todo lo
   pagó `paid_by_id`). Quién pagó y cuánto se lee siempre con `Expense::paidCents()` o `payersLabel()`, nunca
   directo de `paid_by_id`: con varios, ahí solo está quien más puso.
+- Un evento es un `Trip` con `kind = event` (`TripKind`), no otro módulo: solo cambian palabras, fechas y
+  categorías, nunca el cálculo. Un texto que diga «viaje» usa `$trip->kind->noun()`; las categorías se ofrecen con
+  `Trip::categoryOptions()` y se nombran con `$trip->kind->categoryLabel()`, no con `ExpenseCategory::getLabel()`.
 - El fondo común es un participante con `is_fund` y peso 0. Donde se cuenten o listen personas, usar
   `Trip::people()`, no `participants()`.
 - Los estados y categorías son `string` en la BD con un enum de PHP (no `ENUM` de MariaDB): agregar un

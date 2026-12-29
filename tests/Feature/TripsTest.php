@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Enums\SplitMode;
+use App\Modules\Trips\Enums\TripKind;
+use App\Modules\Trips\Filament\Resources\Trips\Pages\CreateTrip;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip;
+use App\Modules\Trips\Filament\Resources\Trips\Pages\ListTrips;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\TripSettlement;
 use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\ExpensesRelationManager;
 use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\ParticipantsRelationManager;
@@ -697,6 +700,30 @@ class TripsTest extends TestCase
         Livewire::test(TripSettlement::class, ['record' => $trip->id])->callAction('share');
 
         $this->assertSame(40, strlen($trip->refresh()->share_token));
+    }
+
+    public function test_switching_the_link_on_asks_nothing_and_it_stays_there_to_copy(): void
+    {
+        $trip = $this->paipa();
+        $this->login();
+
+        // One click: no window warning about a link that does not exist yet.
+        $page = Livewire::test(TripSettlement::class, ['record' => $trip->id])
+            ->mountAction('share')->assertActionNotMounted();
+        $url = $trip->refresh()->shareUrl();
+        $this->assertNotNull($url);
+        $page->assertSee($url)->assertSee('Copiar');
+
+        // Coming back later shows the same link.
+        $this->get("/viajes/{$trip->id}")->assertOk()->assertSee($url);
+        $this->assertSame($url, $trip->refresh()->shareUrl());
+
+        // Replacing it does ask, and changes nothing until confirmed.
+        $page = Livewire::test(TripSettlement::class, ['record' => $trip->id])
+            ->mountAction('share')->assertActionMounted('share')->assertMountedActionModalSee('El enlace actual deja de funcionar');
+        $this->assertSame($url, $trip->refresh()->shareUrl());
+        $page->callMountedAction();
+        $this->assertNotSame($url, $trip->refresh()->shareUrl());
     }
 
     public function test_the_link_shows_the_trip_without_a_session_and_cannot_be_indexed(): void
@@ -1400,5 +1427,105 @@ class TripsTest extends TestCase
 
         $trip->newShareToken();
         $this->get("/v/{$trip->share_token}?corte=2026-12-20")->assertOk()->assertDontSee('por fecha');
+    }
+
+    // --- Events -----------------------------------------------------------------------------
+
+    /** Ana paid the dinner, Luis the drinks, Marta the dessert and Pedro nothing. */
+    private function dinner(): Trip
+    {
+        $event = Trip::create(['name' => 'Cena de Navidad', 'kind' => TripKind::Event, 'start_date' => '2026-12-24', 'end_date' => '2026-12-24']);
+        $ids = collect(['Ana', 'Luis', 'Marta', 'Pedro'])->mapWithKeys(fn (string $name): array => [$name => $event->participants()->create(['name' => $name])->id]);
+        foreach ([['Ana', 'Cena', 'food', '200000'], ['Luis', 'Vino', 'drinks', '80000'], ['Marta', 'Postre', 'food', '40000']] as [$who, $what, $category, $amount]) {
+            $event->expenses()->make()->saveWithShares([
+                'spent_on' => '2026-12-24', 'description' => $what, 'category' => $category, 'paid_by_id' => $ids[$who], 'amount' => $amount, 'currency' => 'COP',
+            ], null, SplitMode::Weights);
+        }
+
+        return $event;
+    }
+
+    public function test_an_event_is_created_from_the_panel_with_a_single_date(): void
+    {
+        $this->login();
+        $this->get('/viajes')->assertOk()->assertSee('Viajes y eventos')->assertSee('Nuevo viaje o evento');
+        $this->get('/viajes/nuevo')->assertOk();
+
+        Livewire::test(CreateTrip::class)
+            ->assertFormFieldVisible('end_date')
+            ->fillForm(['kind' => 'event', 'name' => 'Cena de Navidad', 'start_date' => '2026-12-24'])
+            ->assertFormFieldHidden('end_date')
+            ->call('create')->assertHasNoFormErrors();
+        $event = Trip::sole();
+        $this->assertSame([TripKind::Event, '2026-12-24', null], [$event->kind, $event->start_date->toDateString(), $event->end_date]);
+
+        // Left alone, it is a trip, as always.
+        Livewire::test(CreateTrip::class)->fillForm(['name' => 'Paseo'])->call('create')->assertHasNoFormErrors();
+        $trip = Trip::where('name', 'Paseo')->firstOrFail();
+        $this->assertSame(TripKind::Trip, $trip->kind);
+
+        Livewire::test(ListTrips::class)->assertCanSeeTableRecords([$event, $trip])
+            ->filterTable('kind', 'event')->assertCanSeeTableRecords([$event])->assertCanNotSeeTableRecords([$trip]);
+    }
+
+    public function test_what_each_one_paid_for_an_event_is_added_up_and_split(): void
+    {
+        $event = $this->dinner();
+        $names = $event->participants()->pluck('name', 'id');
+
+        $this->assertSame(
+            [['Pedro', 'Ana', 8000000], ['Marta', 'Ana', 4000000]],
+            collect($event->settlement()->transfers)->map(fn (array $t): array => [$names[$t['from']], $names[$t['to']], $t['cents']])->sortByDesc(2)->values()->all(),
+        );
+    }
+
+    public function test_an_event_never_calls_itself_a_trip(): void
+    {
+        $event = $this->dinner();
+        $event->newShareToken();
+        $ana = $this->person($event, 'Ana');
+        $ana->newAccessToken();
+
+        $this->get("/v/{$event->share_token}")->assertOk()
+            ->assertSee('Total del evento')->assertSee('Comida')->assertSee('Bebidas')->assertDontSee('viaje')->assertDontSee('Alimentación');
+        $this->get("/p/{$ana->access_token}")->assertOk()
+            ->assertSee('Resumen del evento')->assertSee('Decoración')->assertDontSee('del viaje')->assertDontSee('Hospedaje');
+
+        $this->login();
+        $this->get("/viajes/{$event->id}")->assertOk()->assertSee('Total del evento')->assertDontSee('del viaje');
+        $this->get("/viajes/{$event->id}/datos")->assertOk()->assertSee('Datos del evento')->assertDontSee('del viaje');
+    }
+
+    public function test_a_participant_link_only_takes_the_categories_of_its_kind(): void
+    {
+        $event = $this->dinner();
+        $ana = $this->person($event, 'Ana');
+        $ana->newAccessToken();
+        $send = fn (string $category) => $this->post("/p/{$ana->access_token}/gastos", [
+            'description' => 'Luces', 'amount' => '30.000', 'happened_on' => '2026-12-24', 'category' => $category,
+            'paid_by' => $ana->id, 'split' => $event->people()->pluck('id')->mapWithKeys(fn (int $id): array => [$id => '1'])->all(), 'nonce' => Str::random(24),
+        ]);
+
+        $send('lodging')->assertSessionHasErrorsIn('expense', 'category');
+        $send('decoration')->assertSessionHasNoErrors();
+        $this->assertSame(ExpenseCategory::Decoration, Proposal::sole()->category);
+    }
+
+    public function test_a_trip_can_become_an_event_without_losing_its_expenses(): void
+    {
+        $trip = $this->paipa();
+        $this->login();
+        $before = $trip->settlement()->balance;
+        $lodging = $trip->expenses()->where('category', 'lodging')->firstOrFail();
+
+        Livewire::test(EditTrip::class, ['record' => $trip->id])->fillForm(['kind' => 'event'])->call('save')->assertHasNoFormErrors();
+        $trip->refresh();
+
+        $this->assertSame([TripKind::Event, null], [$trip->kind, $trip->end_date]);
+        $this->assertSame($before, $trip->settlement()->balance);
+        // An old expense keeps its category and can still be saved.
+        Livewire::test(ExpensesRelationManager::class, ['ownerRecord' => $trip, 'pageClass' => EditTrip::class])
+            ->callAction(TestAction::make('edit')->table($lodging))->assertHasNoActionErrors();
+        $this->assertSame(ExpenseCategory::Lodging, $lodging->fresh()->category);
     }
 }

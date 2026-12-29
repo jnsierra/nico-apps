@@ -12,6 +12,6 @@ class ListTrips extends ListRecords
 
     protected function getHeaderActions(): array
     {
-        return [CreateAction::make()->label('Nuevo viaje')];
+        return [CreateAction::make()->label('Nuevo viaje o evento')];
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Trips\Filament\Resources\Trips;
 
+use App\Modules\Trips\Enums\TripKind;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\CreateTrip;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\ListTrips;
@@ -18,13 +19,16 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Pages\Enums\SubNavigationPosition;
 use Filament\Resources\Pages\Page;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 
 class TripResource extends Resource
@@ -35,13 +39,13 @@ class TripResource extends Resource
 
     protected static ?string $slug = 'viajes';
 
-    protected static ?string $navigationLabel = 'Viajes';
+    protected static ?string $navigationLabel = 'Viajes y eventos';
 
     protected static ?int $navigationSort = 1;
 
-    protected static ?string $modelLabel = 'viaje';
+    protected static ?string $modelLabel = 'viaje o evento';
 
-    protected static ?string $pluralModelLabel = 'viajes';
+    protected static ?string $pluralModelLabel = 'viajes y eventos';
 
     protected static ?string $recordTitleAttribute = 'name';
 
@@ -63,19 +67,28 @@ class TripResource extends Resource
         return 'Por aprobar';
     }
 
+    /** The kind chosen in the form: an enum when it was filled from the record, its value when it was clicked. */
+    private static function isEvent(Get $get): bool
+    {
+        return in_array($get('kind'), [TripKind::Event, TripKind::Event->value], true);
+    }
+
     public static function form(Schema $schema): Schema
     {
         return $schema
             ->columns(1)
             ->components([
-                Section::make('Viaje')
+                Section::make('Datos')
                     ->columns(['sm' => 2])
                     ->schema([
+                        ToggleButtons::make('kind')->label('Tipo')->options(TripKind::class)->default(TripKind::Trip)
+                            ->inline()->required()->live()->columnSpanFull(),
                         TextInput::make('name')->label('Nombre')->required()->maxLength(120)->columnSpanFull(),
-                        DatePicker::make('start_date')->label('Desde'),
-                        DatePicker::make('end_date')->label('Hasta')->afterOrEqual('start_date'),
+                        DatePicker::make('start_date')->label(fn (Get $get): string => self::isEvent($get) ? 'Fecha' : 'Desde'),
+                        DatePicker::make('end_date')->label('Hasta')->afterOrEqual('start_date')
+                            ->hidden(fn (Get $get): bool => self::isEvent($get)),
                         Select::make('base_currency')
-                            ->label('Moneda del viaje')
+                            ->label('Moneda de las cuentas')
                             ->helperText('En esta moneda se calculan los saldos. No se puede cambiar cuando ya hay gastos.')
                             ->options(Trip::CURRENCIES)
                             ->default('COP')
@@ -92,14 +105,17 @@ class TripResource extends Resource
         return $table
             ->defaultSort('start_date', 'desc')
             ->columns([
-                TextColumn::make('name')->label('Viaje')->weight('medium')->searchable()
+                TextColumn::make('name')->label('Nombre')->weight('medium')->searchable()
                     ->description(fn (Trip $record): ?string => self::dates($record)),
+                TextColumn::make('kind')->label('Tipo')->badge()
+                    ->color(fn (Trip $record): string => $record->kind === TripKind::Event ? 'info' : 'gray'),
                 TextColumn::make('people_count')->label('Participantes')->counts('people'),
                 TextColumn::make('expenses_sum_base_amount')->label('Total')->sum('expenses', 'base_amount')
                     ->formatStateUsing(fn (Trip $record, $state): string => Money::format(Money::toCents($state), $record->base_currency)),
             ])
+            ->filters([SelectFilter::make('kind')->label('Tipo')->options(TripKind::class)])
             ->recordUrl(fn (Trip $record): string => self::getUrl('settlement', ['record' => $record]))
-            ->emptyStateHeading('Todavía no hay viajes')
+            ->emptyStateHeading('Todavía no hay viajes ni eventos')
             ->emptyStateDescription('Crea el primero para empezar a registrar gastos.');
     }
 

@@ -43,7 +43,7 @@ final class TripSummary
         $expenses = $trip->expenses()->with(['paidBy', 'payers.participant'])->orderByDesc('spent_on')->orderByDesc('id')->get();
 
         $totals = [
-            ['label' => 'Total del viaje', 'value' => $money($settlement->total)],
+            ['label' => 'Total del '.$trip->kind->noun(), 'value' => $money($settlement->total)],
             ['label' => 'Por persona', 'value' => $totalWeight > 0 ? $money(intdiv($settlement->total * 100 + intdiv($totalWeight, 2), $totalWeight)) : '—'],
             ['label' => 'Gastos registrados', 'value' => (string) $expenses->count()],
             ['label' => 'Por pagar entre todos', 'value' => $money($settlement->pendingCents())],
@@ -82,7 +82,7 @@ final class TripSummary
         $categories = [];
         foreach ($trip->categoryTotals() as $category => $cents) {
             $categories[] = [
-                'label' => ExpenseCategory::from($category)->getLabel(),
+                'label' => $trip->kind->categoryLabel(ExpenseCategory::from($category)),
                 'amount' => $money($cents),
                 'percent' => $settlement->total > 0 ? (int) round($cents * 100 / $settlement->total) : 0,
             ];

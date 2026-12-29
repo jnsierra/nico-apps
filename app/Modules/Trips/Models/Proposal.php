@@ -106,7 +106,7 @@ class Proposal extends Model
                 throw new DomainException('El valor debe ser mayor que cero.');
             }
             if (! in_array((int) $fresh->from_participant_id, $everyone, true)) {
-                throw new DomainException('Quien pagó ya no es participante del viaje.');
+                throw new DomainException("Quien pagó ya no es participante del {$trip->kind->noun()}.");
             }
 
             $created = $fresh->kind === ProposalKind::Payment
@@ -138,7 +138,7 @@ class Proposal extends Model
     {
         $to = (int) $this->to_participant_id;
         if (! in_array($to, $everyone, true) || $to === (int) $this->from_participant_id) {
-            throw new DomainException('Quien paga y quien recibe deben ser dos participantes distintos del viaje.');
+            throw new DomainException("Quien paga y quien recibe deben ser dos participantes distintos del {$this->trip->kind->noun()}.");
         }
 
         return Payment::create([
@@ -162,7 +162,7 @@ class Proposal extends Model
             // (or all are 0), do not fall back to "everybody" behind the owner's back.
             $weights = Split::parse(array_intersect_key($this->split, $people));
             if ($weights === []) {
-                throw new DomainException('En el reparto no queda nadie del viaje con más de 0 personas. Corrige entre quiénes se reparte.');
+                throw new DomainException("En el reparto no queda nadie del {$trip->kind->noun()} con más de 0 personas. Corrige entre quiénes se reparte.");
             }
             // Same as the trip's own weights = plain "everybody".
             if ($weights != $people) {

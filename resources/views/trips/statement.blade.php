@@ -162,7 +162,7 @@
             @if (! $statement->canSend)
                 <p class="trip-empty">Tienes muchos envíos por aprobar. Espera a que los revisen antes de enviar más.</p>
             @else
-                <p class="trip-muted">¿Pagaste algo del viaje? Regístralo aquí. Entra a las cuentas cuando lo aprueben.</p>
+                <p class="trip-muted">¿Pagaste algo del {{ $trip->kind->noun() }}? Regístralo aquí. Entra a las cuentas cuando lo aprueben.</p>
                 <details class="trip-disclose trip-disclose-wide" @if ($expenseErrors->any()) open @endif>
                     <summary>Nuevo gasto</summary>
                     @if ($expenseErrors->any())
@@ -177,7 +177,7 @@
                         <input type="hidden" name="nonce" value="{{ $nonce() }}">
                         <label class="trip-field">
                             <span>Qué fue</span>
-                            <input type="text" name="description" required maxlength="120" value="{{ $retry ? old('description') : '' }}" placeholder="Almuerzo, peajes, mercado…">
+                            <input type="text" name="description" required maxlength="120" value="{{ $retry ? old('description') : '' }}" placeholder="{{ $trip->kind === \App\Modules\Trips\Enums\TripKind::Event ? 'Cena, bebidas, mercado…' : 'Almuerzo, peajes, mercado…' }}">
                         </label>
                         <div class="trip-fields">
                             <label class="trip-field">
@@ -193,8 +193,8 @@
                             <label class="trip-field">
                                 <span>Categoría</span>
                                 <select name="category" required>
-                                    @foreach (\App\Modules\Trips\Enums\ExpenseCategory::cases() as $category)
-                                        <option value="{{ $category->value }}" @selected(($retry ? old('category') : 'food') === $category->value)>{{ $category->getLabel() }}</option>
+                                    @foreach ($trip->categoryOptions() as $category => $label)
+                                        <option value="{{ $category }}" @selected(($retry ? old('category') : 'food') === $category)>{{ $label }}</option>
                                     @endforeach
                                 </select>
                             </label>
@@ -289,7 +289,7 @@
             </section>
         @endif
 
-        <h2 class="trip-divider">Resumen del viaje</h2>
+        <h2 class="trip-divider">Resumen del {{ $trip->kind->noun() }}</h2>
 
         @include('trips._summary', ['summary' => $statement->summary, 'highlight' => $me->id])
         @include('trips._expenses', ['summary' => $statement->summary])

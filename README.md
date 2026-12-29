@@ -1,6 +1,6 @@
 # nico-apps
 
-Apps personales en una sola instalación de Laravel: **Viajes** (gastos compartidos y quién le debe a quién),
+Apps personales en una sola instalación de Laravel: **Viajes y eventos** (gastos compartidos y quién le debe a quién),
 **Restaurante** (repartir una cuenta) y **Presupuesto** (presupuesto mensual y gastos reales).
 
 ```bash
