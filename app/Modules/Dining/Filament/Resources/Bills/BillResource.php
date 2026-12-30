@@ -4,6 +4,7 @@ namespace App\Modules\Dining\Filament\Resources\Bills;
 
 use App\Filament\Support\MoneyInput;
 use App\Filament\Support\PersonSelect;
+use App\Models\PaymentProposal;
 use App\Models\Person;
 use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
@@ -13,6 +14,7 @@ use App\Modules\Dining\Filament\Resources\Bills\Pages\ListBills;
 use App\Modules\Dining\Filament\Resources\Bills\RelationManagers\ItemsRelationManager;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
+use App\Modules\Dining\Support\DiningEvents;
 use App\Support\Money;
 use BackedEnum;
 use Closure;
@@ -54,6 +56,22 @@ class BillResource extends Resource
     protected static ?string $recordTitleAttribute = 'name';
 
     protected static ?SubNavigationPosition $subNavigationPosition = SubNavigationPosition::Top;
+
+    /** Payments sent from people's links, waiting for approval. */
+    public static function getNavigationBadge(): ?string
+    {
+        return ($count = PaymentProposal::of(DiningEvents::KEY)->pending()->count()) ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        return 'warning';
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Por aprobar';
+    }
 
     public static function form(Schema $schema): Schema
     {

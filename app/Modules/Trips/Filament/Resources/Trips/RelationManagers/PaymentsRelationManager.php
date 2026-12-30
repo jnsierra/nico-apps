@@ -6,6 +6,8 @@ use App\Filament\Support\MoneyInput;
 use App\Modules\Trips\Models\Payment;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Money;
+use App\Support\Receipts;
+use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -14,6 +16,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
@@ -82,6 +85,9 @@ class PaymentsRelationManager extends RelationManager
                     ->disabled(fn (): bool => $trip->participants()->count() < 2),
             ])
             ->recordActions([
+                Action::make('receipt')->label('Comprobante')->icon(Heroicon::OutlinedPaperClip)->color('gray')
+                    ->url(fn (Payment $record): ?string => Receipts::panelUrl($record->receipt), shouldOpenInNewTab: true)
+                    ->visible(fn (Payment $record): bool => (bool) $record->receipt),
                 // What a crossing wrote is undone from the crossing, all of it at once.
                 EditAction::make()->iconButton()->visible(fn (Payment $record): bool => ! $record->crossing_id),
                 DeleteAction::make()->iconButton()->visible(fn (Payment $record): bool => ! $record->crossing_id),

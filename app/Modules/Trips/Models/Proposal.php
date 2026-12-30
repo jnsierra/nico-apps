@@ -8,6 +8,7 @@ use App\Modules\Trips\Enums\ProposalStatus;
 use App\Modules\Trips\Enums\SplitMode;
 use App\Modules\Trips\Support\Split;
 use App\Support\Money;
+use App\Support\Receipts;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -27,7 +28,7 @@ class Proposal extends Model
 
     protected $fillable = [
         'trip_id', 'participant_id', 'kind', 'happened_on', 'description', 'category',
-        'from_participant_id', 'to_participant_id', 'amount', 'split', 'payers', 'notes', 'nonce',
+        'from_participant_id', 'to_participant_id', 'amount', 'split', 'payers', 'notes', 'receipt', 'nonce',
     ];
 
     protected $attributes = ['status' => 'pending'];
@@ -134,6 +135,17 @@ class Proposal extends Model
         return $done === 1;
     }
 
+    /** Deletes it and its receipt, unless somebody approved or rejected it first. */
+    public function withdraw(): bool
+    {
+        if (static::whereKey($this->id)->pending()->delete() === 0) {
+            return false;
+        }
+        Receipts::delete($this->receipt);
+
+        return true;
+    }
+
     private function createPayment(array $everyone): Payment
     {
         $to = (int) $this->to_participant_id;
@@ -148,6 +160,7 @@ class Proposal extends Model
             'to_participant_id' => $to,
             'amount' => $this->amount,
             'notes' => $this->notes,
+            'receipt' => $this->receipt,
         ]);
     }
 

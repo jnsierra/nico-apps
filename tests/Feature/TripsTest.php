@@ -797,7 +797,7 @@ class TripsTest extends TestCase
             ->assertSeeInOrder(self::money(['Esta es la cuenta de', 'Carol', 'Carol, así va tu cuenta', 'Debes $ 640.968,75', 'Te corresponde', '$ 640.968,75']))
             // Their own row in the trip's summary is marked, and only theirs.
             ->assertSeeInOrder(['Saldo de cada uno', 'Eliana', 'Carol', 'Tú'])
-            ->assertSeeInOrder(self::money(['Le pagas a', 'Diana', '$ 41.337,50', 'Ya pagué', 'Le pagas a', 'Nelson', '$ 599.631,25']))
+            ->assertSeeInOrder(self::money(['Le pagas a', 'Diana', '$ 41.337,50', 'Registrar un pago', 'Le pagas a', 'Nelson', '$ 599.631,25']))
             ->assertSee('value="599.631,25"', false)
             ->assertSee('Registrar un gasto')
             ->assertSeeInOrder(self::money(['Resumen del viaje', 'Total del viaje', 'Le deben $ 1.087.556,25']))
@@ -809,7 +809,7 @@ class TripsTest extends TestCase
         $this->get("/p/{$diana->access_token}")->assertOk()
             ->assertSee(self::money('Te deben $ 1.087.556,25'))
             ->assertSeeInOrder(['Carol', 'te paga'])
-            ->assertDontSee('Ya pagué');
+            ->assertDontSee('Registrar un pago');
     }
 
     public function test_an_old_or_switched_off_personal_link_stops_working_and_the_fund_has_none(): void
@@ -997,7 +997,7 @@ class TripsTest extends TestCase
         $this->assertSame(1, $trip->plannedTransfers()->count());
 
         // The line shows the notice instead of the button; the other line keeps its button.
-        $this->get($page)->assertSeeInOrder(['Nelson', 'Aviso enviado · por aprobar', 'Diana', 'Ya pagué']);
+        $this->get($page)->assertSeeInOrder(['Nelson', 'Aviso enviado · por aprobar', 'Diana', 'Registrar un pago']);
         $this->post("{$page}/pagos", $this->paymentForm($nelson))->assertSessionHasErrorsIn('payment', ['to']);
         $this->post("{$page}/pagos", $this->paymentForm($carol))->assertSessionHasErrorsIn('payment', ['to']);
         $this->post("{$page}/pagos", $this->paymentForm($nelson, ['to' => 999999]))->assertSessionHasErrorsIn('payment', ['to']);

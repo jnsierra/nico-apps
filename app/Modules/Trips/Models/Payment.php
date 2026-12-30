@@ -11,7 +11,7 @@ class Payment extends Model
 {
     protected $table = 'trip_payments';
 
-    protected $fillable = ['trip_id', 'paid_on', 'from_participant_id', 'to_participant_id', 'amount', 'notes'];
+    protected $fillable = ['trip_id', 'paid_on', 'from_participant_id', 'to_participant_id', 'amount', 'notes', 'receipt'];
 
     protected function casts(): array
     {

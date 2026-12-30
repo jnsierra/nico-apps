@@ -14,7 +14,15 @@
             <span>Estas son las cuentas de</span>
             <strong>{{ $general->name }}</strong>
         </p>
-        @include('accounts._general', ['general' => $general, 'current' => null])
+        @if (session('status'))
+            <p class="trip-flash" role="status">{{ session('status') }}</p>
+        @endif
+        @include('accounts._general', [
+            'general' => $general, 'current' => null,
+            'payUrl' => route('crossings.link.payment', $token),
+            'withdrawUrl' => fn (string $key): string => route('crossings.link.withdraw', [$token, $key]),
+            'receiptUrl' => fn (?string $name): ?string => $name ? route('crossings.link.receipt', [$token, $name]) : null,
+        ])
         <footer class="trip-muted trip-footer">Actualizado {{ now()->translatedFormat('j M Y, g:i a') }}</footer>
     </main>
 </body>

@@ -9,6 +9,7 @@ use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
 use App\Modules\Trips\Support\ParticipantStatement;
 use App\Support\Money;
+use App\Support\Receipts;
 use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -81,6 +82,9 @@ class ProposalsRelationManager extends RelationManager
                 TextColumn::make('amount')->label('Valor')->alignEnd()->formatStateUsing(fn (Proposal $record): string => $money($record)),
             ])
             ->recordActions([
+                Action::make('receipt')->label('Comprobante')->icon(Heroicon::OutlinedPaperClip)->color('gray')
+                    ->url(fn (Proposal $record): ?string => Receipts::panelUrl($record->receipt), shouldOpenInNewTab: true)
+                    ->visible(fn (Proposal $record): bool => (bool) $record->receipt),
                 Action::make('approve')
                     ->label('Aprobar')->icon(Heroicon::OutlinedCheck)->color('success')
                     ->modalHeading(fn (Proposal $record): string => $record->kind === ProposalKind::Payment ? 'Aprobar el pago' : 'Aprobar el gasto')

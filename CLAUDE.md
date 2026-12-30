@@ -42,6 +42,8 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   de cada persona en su enlace `/p/{token}` y en uno propio, `/g/{token}`.
 - **Una sola lista de personas (hecho y publicado, 2026-12-29):** `/personas`; viajes, eventos y cuentas eligen
   de ahí, nadie escribe nombres.
+- **Pagos desde los enlaces, con comprobante (hecho, 2026-12-30, sin publicar):** «Registrar un pago» en `/p/{token}` y
+  `/g/{token}`, también para cruces y restaurantes; el dueño lo aprueba y solo entonces cambian las cuentas.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
      Excel `Planeacion.xlsx`).
@@ -147,13 +149,17 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   No editarlos a mano; tras actualizar Filament, commitear lo que cambie ahí.
 - Lo único público es lo que un módulo enruta en `routes/web.php`. Hoy: `/v/{token}` (resumen de un viaje,
   solo lectura), `/p/{token}` (cuenta de un participante, con formularios), `/g/{token}` (cuenta general de una
-  persona, solo lectura) y `/h/{token}` (el mes del
+  persona, con formulario de pagos) y `/h/{token}` (el mes del
   presupuesto para una persona del hogar, con formulario de gastos). Llevan `noindex`, no muestran
   las notas que el dueño escribe en el panel, y **nunca escriben en las cuentas**: lo que llega por un
-  formulario público es una fila de `trip_proposals` o `budget_proposals` hasta que el dueño la aprueba.
+  formulario público es una fila de `trip_proposals`, `payment_proposals` o `budget_proposals` hasta que el dueño la aprueba.
 - Un monto escrito a mano en una página pública se lee con `Money::parseLocal()` (`120.000` = ciento veinte
   mil), no con `Money::toCents()`. En un formulario público, quién envía sale del token de la URL, no del
   formulario.
+- Un pago enviado desde un enlace espera donde vive la cuenta: el de un viaje en `trip_proposals`; el de una cuenta de
+  restaurante o un cruce en `payment_proposals` (`App\Models\PaymentProposal`, se revisa con el trait `ReviewsPayments`).
+- El comprobante de un pago es un archivo privado (`App\Support\Receipts`, `storage/app/private/receipts`), nunca en
+  `public/`. Lo abren solo el dueño, quien pagó y quien recibió: un enlace sirve únicamente los que su propia página muestra.
 - Los participantes de un viaje son nombres, no usuarios: nunca inician sesión (su enlace personal es su
   única llave).
 - `PaipaSeeder` y `BudgetSeeder` (un hogar inventado) son datos de ejemplo locales y base de las pruebas.

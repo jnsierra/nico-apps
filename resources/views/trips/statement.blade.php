@@ -4,6 +4,7 @@
     $expenseErrors = $errors->getBag('expense');
     $paymentErrors = $errors->getBag('payment');
     $nonce = fn (): string => \Illuminate\Support\Str::random(24);
+    $receiptUrl = fn (?string $name): ?string => $name ? route('trips.statement.receipt', [$me->access_token, $name]) : null;
     $today = now()->toDateString();
 @endphp
 <!DOCTYPE html>
@@ -82,36 +83,19 @@
                                 @if ($line['notice'])
                                     <span class="trip-tag trip-tag-wait">Aviso enviado · por aprobar</span>
                                 @endif
+                                @include('accounts._receipt', ['url' => $receiptUrl($line['receipt'])])
                             </div>
                             <div class="trip-row-side">
                                 <span class="trip-amount">{{ $line['amount'] }}</span>
                             </div>
                             @if ($line['out'] && ! $line['notice'] && $statement->canSend && ! $crossing)
-                                @php($retry = $paymentErrors->any() && (int) old('to') === $line['other_id'])
-                                <details class="trip-disclose" @if ($retry) open @endif>
-                                    <summary>Ya pagué</summary>
-                                    <form method="post" action="{{ route('trips.statement.payment', $me->access_token) }}" class="trip-form">
-                                        <input type="hidden" name="nonce" value="{{ $nonce() }}">
-                                        <input type="hidden" name="to" value="{{ $line['other_id'] }}">
-                                        <div class="trip-fields">
-                                            <label class="trip-field">
-                                                <span>Cuánto le pagaste ({{ $trip->base_currency }})</span>
-                                                <input type="text" name="amount" inputmode="decimal" autocomplete="off" required maxlength="30"
-                                                    value="{{ $retry ? old('amount') : $line['plain'] }}">
-                                            </label>
-                                            <label class="trip-field">
-                                                <span>Fecha</span>
-                                                <input type="date" name="happened_on" required value="{{ $retry ? old('happened_on') : $today }}">
-                                            </label>
-                                        </div>
-                                        <label class="trip-field">
-                                            <span>Nota (opcional)</span>
-                                            <input type="text" name="notes" maxlength="500" value="{{ $retry ? old('notes') : '' }}" placeholder="Transferencia, efectivo…">
-                                        </label>
-                                        <button type="submit" class="trip-button">Avisar el pago</button>
-                                        <p class="trip-muted">Baja de tu saldo cuando lo aprueben.</p>
-                                    </form>
-                                </details>
+                                @include('accounts._pay_form', [
+                                    'action' => route('trips.statement.payment', $me->access_token),
+                                    'currency' => $trip->base_currency,
+                                    'amount' => $line['plain'],
+                                    'line' => ['to', $line['other_id']],
+                                    'retry' => $paymentErrors->any() && (int) old('to') === $line['other_id'],
+                                ])
                             @endif
                         </li>
                     @endforeach
@@ -122,7 +106,11 @@
         </section>
 
         @if ($general)
-            @include('accounts._general', ['general' => $general, 'current' => 'trip:'.$trip->id])
+            @include('accounts._general', ['general' => $general, 'current' => 'trip:'.$trip->id,
+                'payUrl' => route('trips.statement.general', $me->access_token),
+                'withdrawUrl' => fn (string $key): string => route('trips.statement.general.withdraw', [$me->access_token, $key]),
+                'receiptUrl' => $receiptUrl,
+            ])
         @endif
 
         <section class="trip-card" id="corte">
@@ -264,6 +252,7 @@
                                 @if (! $item['pending'] && $item['review_note'])
                                     <span class="trip-muted">Motivo: {{ $item['review_note'] }}</span>
                                 @endif
+                                @include('accounts._receipt', ['url' => $receiptUrl($item['receipt'])])
                             </div>
                             <div class="trip-row-side">
                                 <span class="trip-amount">{{ $item['amount'] }}</span>
@@ -291,6 +280,7 @@
                             <div class="trip-row-main trip-row-stack">
                                 <strong>{{ $movement['title'] }}</strong>
                                 <span class="trip-muted">{{ $movement['detail'] }}</span>
+                                @include('accounts._receipt', ['url' => $receiptUrl($movement['receipt'])])
                             </div>
                             <div class="trip-row-side"><span class="trip-amount">{{ $movement['amount'] }}</span></div>
                         </li>

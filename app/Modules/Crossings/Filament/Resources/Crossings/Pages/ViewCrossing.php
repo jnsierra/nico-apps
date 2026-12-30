@@ -3,12 +3,14 @@
 namespace App\Modules\Crossings\Filament\Resources\Crossings\Pages;
 
 use App\Filament\Support\MoneyInput;
+use App\Filament\Support\ReviewsPayments;
 use App\Models\Person;
 use App\Modules\Crossings\Filament\Pages\MappingPage;
 use App\Modules\Crossings\Filament\Resources\Crossings\CrossingResource;
 use App\Modules\Crossings\Models\Crossing;
 use App\Modules\Crossings\Support\CrossingAccounts;
 use App\Support\Money;
+use DomainException;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -22,6 +24,7 @@ use Filament\Support\Icons\Heroicon;
 class ViewCrossing extends Page
 {
     use InteractsWithRecord;
+    use ReviewsPayments;
 
     protected static string $resource = CrossingResource::class;
 
@@ -65,7 +68,31 @@ class ViewCrossing extends Page
             'names' => Person::pluck('name', 'id')->all(),
             'money' => fn (int $cents): string => Money::format($cents, $crossing->currency),
             'mappingUrl' => MappingPage::getUrl(),
-        ];
+        ] + $this->paymentProposalsData();
+    }
+
+    protected function reviewTarget(): array
+    {
+        return [Crossing::KEY, $this->crossing()->id];
+    }
+
+    protected function reviewPeople(): array
+    {
+        return $this->people();
+    }
+
+    protected function reviewCurrency(): string
+    {
+        return $this->crossing()->currency;
+    }
+
+    protected function enterPayment(array $payment): void
+    {
+        if (! $this->crossing()->refresh()->isOpen()) {
+            throw new DomainException('Este cruce ya está cerrado: todos quedaron a paz y salvo. Rechaza el aviso, o reabre el cruce si ese pago falta.');
+        }
+        $this->crossing()->payments()->create(['from_person_id' => $payment['from'], 'to_person_id' => $payment['to']] + $payment);
+        $this->close('Pago aprobado');
     }
 
     /** @return array<int, string> the people of this crossing */

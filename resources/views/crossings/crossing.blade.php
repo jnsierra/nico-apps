@@ -17,6 +17,8 @@
             @endforeach
         @endif
 
+        @include('accounts._proposals', ['page' => $this])
+
         <dl class="trip-totals trip-totals-3">
             <div class="trip-total"><dt>Eventos</dt><dd>{{ count($accounts->events) }}</dd></div>
             <div class="trip-total"><dt>Ya pagado</dt><dd>{{ $money($accounts->paid) }}</dd></div>
@@ -70,6 +72,7 @@
                             <div class="trip-row-main trip-row-stack">
                                 <strong>{{ $names[$payment->from_person_id] }} le pagó a {{ $names[$payment->to_person_id] }}</strong>
                                 <span class="trip-muted">{{ $payment->paid_on->translatedFormat('j M Y') }}{{ $payment->note ? ' · '.$payment->note : '' }}</span>
+                                @include('accounts._receipt', ['url' => \App\Support\Receipts::panelUrl($payment->receipt)])
                             </div>
                             <div class="trip-row-side">
                                 <span class="trip-amount">{{ $money(\App\Support\Money::toCents($payment->amount)) }}</span>

@@ -2,15 +2,20 @@
 
 namespace App\Modules\Trips\Support;
 
+use App\Modules\Trips\Enums\ProposalKind;
+use App\Modules\Trips\Enums\ProposalStatus;
 use App\Modules\Trips\Enums\TripKind;
 use App\Modules\Trips\Filament\Resources\Trips\TripResource;
 use App\Modules\Trips\Models\Participant;
 use App\Modules\Trips\Models\Payment;
+use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Accounts\EventAccount;
 use App\Support\Accounts\EventSource;
+use App\Support\Accounts\PaymentNotice;
 use App\Support\Money;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 
 /** Trips and events, as Crossings sees them. */
 final class TripEvents implements EventSource
@@ -37,6 +42,9 @@ final class TripEvents implements EventSource
     private function account(Trip $trip): EventAccount
     {
         $settlement = $trip->settlement();
+        $proposals = $trip->proposals()->pending()->get();
+        $notices = $proposals->where('kind', ProposalKind::Payment)
+            ->mapWithKeys(fn (Proposal $p): array => ["{$p->from_participant_id}-{$p->to_participant_id}" => true]);
         $money = fn (int $cents): string => Money::format($cents, $trip->base_currency);
 
         return new EventAccount(
@@ -54,8 +62,11 @@ final class TripEvents implements EventSource
                 'person' => $p->person_id,
             ]])->all(),
             null,
-            $trip->proposals()->pending()->count(),
+            $proposals->count(),
             TripResource::getUrl('settlement', ['record' => $trip]),
+            array_map(fn (array $t): array => [
+                'from' => $t['from'], 'to' => $t['to'], 'cents' => $t['cents'], 'notice' => $notices->has("{$t['from']}-{$t['to']}"),
+            ], [...$settlement->fixed, ...$settlement->transfers]),
         );
     }
 
@@ -112,5 +123,45 @@ final class TripEvents implements EventSource
         }
 
         return $cents;
+    }
+
+    public function propose(int $eventId, int $personId, array $payment): void
+    {
+        Proposal::create([
+            'trip_id' => $eventId,
+            'participant_id' => $payment['from'],
+            'kind' => ProposalKind::Payment,
+            'from_participant_id' => $payment['from'],
+            'to_participant_id' => $payment['to'],
+        ] + $payment);
+    }
+
+    public function withdraw(int $personId, int $proposalId): bool
+    {
+        return (bool) Proposal::pending()->where('kind', ProposalKind::Payment->value)
+            ->whereHas('participant', fn (Builder $q) => $q->where('person_id', $personId)->where('is_fund', false))
+            ->find($proposalId)?->withdraw();
+    }
+
+    public function notices(int $personId): array
+    {
+        $ids = Participant::where('person_id', $personId)->pluck('id')->all();
+        $notice = fn (Proposal|Payment $p, ?int $id, CarbonInterface $on, string $status, ?string $note): PaymentNotice => new PaymentNotice(
+            $id, $p->trip_id, $p->from_participant_id, $p->to_participant_id, $on, Money::toCents($p->amount), $status, $note, $p->receipt,
+        );
+
+        $reported = Proposal::where('kind', ProposalKind::Payment->value)
+            ->where(fn (Builder $q) => $q
+                ->where(fn (Builder $mine) => $mine->whereIn('from_participant_id', $ids)->whereIn('status', [ProposalStatus::Pending->value, ProposalStatus::Rejected->value]))
+                ->orWhere(fn (Builder $toMe) => $toMe->whereIn('to_participant_id', $ids)->where('status', ProposalStatus::Pending->value)))
+            ->orderByDesc('id')->get()
+            ->map(fn (Proposal $p): PaymentNotice => $notice($p, $p->id, $p->happened_on, $p->status->value, $p->review_note));
+
+        $paid = Payment::whereNotNull('receipt')
+            ->where(fn (Builder $q) => $q->whereIn('from_participant_id', $ids)->orWhereIn('to_participant_id', $ids))
+            ->orderByDesc('paid_on')->orderByDesc('id')->get()
+            ->map(fn (Payment $p): PaymentNotice => $notice($p, null, $p->paid_on, 'approved', null));
+
+        return [...$reported, ...$paid];
     }
 }

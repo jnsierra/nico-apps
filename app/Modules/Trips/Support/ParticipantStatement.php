@@ -15,9 +15,9 @@ final class ParticipantStatement
 {
     /**
      * @param  array{cents: int, amount: string, paid: string, share: string, sent: string, received: string, link: ?string}  $account
-     * @param  list<array{out: bool, other_id: int, other: string, amount: string, plain: string, notice: bool}>  $lines  settlement transfers this participant is part of
-     * @param  list<array{id: int, pending: bool, title: string, detail: string, amount: string, review_note: ?string}>  $sent  what they reported: waiting or rejected
-     * @param  list<array{title: string, detail: string, amount: string}>  $movements  expenses they paid and payments they made or got
+     * @param  list<array{out: bool, other_id: int, other: string, amount: string, plain: string, notice: bool, receipt: ?string}>  $lines  settlement transfers this participant is part of
+     * @param  list<array{id: int, pending: bool, title: string, detail: string, amount: string, review_note: ?string, receipt: ?string}>  $sent  what they reported: waiting or rejected
+     * @param  list<array{title: string, detail: string, amount: string, receipt: ?string}>  $movements  expenses they paid and payments they made or got
      * @param  array<int, array{name: string, weight: string}>  $people  id => who an expense can be split among, with their trip weight written the local way ("2,25")
      * @param  array<int, string>  $payers  id => name, who can have paid (people and the fund)
      */
@@ -66,9 +66,9 @@ final class ParticipantStatement
                 'other_id' => $out ? $transfer['to_id'] : $transfer['from_id'],
                 'other' => $out ? $transfer['to'] : $transfer['from'],
                 'amount' => $transfer['amount'],
-                // What the "Ya pagué" form starts with, written the way parseLocal reads it back.
-                'plain' => self::plain($transfer['cents']),
+                'plain' => Money::plain($transfer['cents']),
                 'notice' => $transfer['notice'],
+                'receipt' => $transfer['receipt'],
             ];
         }
 
@@ -87,6 +87,7 @@ final class ParticipantStatement
                 : ''),
             'amount' => $money(Money::toCents($p->amount)),
             'review_note' => $p->review_note,
+            'receipt' => $p->receipt,
         ])->all();
 
         // The owner's notes on expenses and payments are theirs: not shown here.
@@ -103,6 +104,7 @@ final class ParticipantStatement
                     ? ' · gasto que pagaste'
                     : ' · pusiste '.$money($put).' de '.$money(Money::toCents($expense->base_amount))),
                 'amount' => $money($put),
+                'receipt' => null,
             ];
         }
         foreach ($trip->payments()->get() as $payment) {
@@ -116,6 +118,7 @@ final class ParticipantStatement
                     : ($gave ? 'Le pagaste a '.$names[$payment->to_participant_id] : 'Te pagó '.$names[$payment->from_participant_id]),
                 'detail' => $date($payment->paid_on).($payment->crossing_id ? ' · se saldó junto con otros eventos' : ' · pago'),
                 'amount' => $money(Money::toCents($payment->amount)),
+                'receipt' => $payment->receipt,
             ];
         }
         usort($movements, fn (array $a, array $b): int => $b['on'] <=> $a['on']);
@@ -130,6 +133,12 @@ final class ParticipantStatement
             $names->all(),
             $proposals->where('status', ProposalStatus::Pending)->count() < Proposal::MAX_PENDING,
         );
+    }
+
+    /** Whether the receipt is of a payment this participant made or received. */
+    public function hasReceipt(string $name): bool
+    {
+        return in_array($name, array_column([...$this->lines, ...$this->sent, ...$this->movements], 'receipt'), true);
     }
 
     /** Who paid a reported expense: "Diana" or "Diana $ 60.000, Carol $ 40.000". */
@@ -164,13 +173,5 @@ final class ParticipantStatement
         }
 
         return 'entre '.implode(', ', $parts);
-    }
-
-    /** 64096875 → "640.968,75"; 40525000 → "405.250". */
-    private static function plain(int $cents): string
-    {
-        $text = number_format(intdiv($cents, 100), 0, ',', '.');
-
-        return $cents % 100 ? $text.','.str_pad((string) ($cents % 100), 2, '0', STR_PAD_LEFT) : $text;
     }
 }

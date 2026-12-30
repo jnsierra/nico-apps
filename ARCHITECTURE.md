@@ -82,6 +82,9 @@ app/
     Filament/Resources/{Crossings,People}/  cruces; personas, su saldo y su enlace
   Models/Person.php                      la lista de personas de la app: de ahí eligen viajes, eventos y cuentas
   Filament/Support/PersonSelect.php      el campo para elegir una persona de la lista
+  Models/PaymentProposal.php             pago de un restaurante o cruce enviado desde un enlace, por aprobar
+  Filament/Support/ReviewsPayments.php   aprobar o rechazar esos pagos en la página de la cuenta o del cruce
+  Support/Receipts.php                   comprobantes de pago: guardar, borrar, entregar (archivos privados)
   Support/Accounts/                      cómo se hablan Cruces y los módulos con eventos (interfaces y datos)
   Support/Money.php                      dinero en centavos enteros: leer, convertir, mostrar (compartido)
   Support/Allocation.php                 dividir una suma por pesos con suma exacta (compartido)
@@ -107,6 +110,7 @@ database/
   migrations/2026_12_12_000006_*         tipo de cuenta, valor fijo por comensal, dining_items y de quién es cada ítem
   migrations/2026_12_12_000007_*         budget_incomes; quita monthly_income de las personas (lo pasa a un ingreso)
   migrations/2026_12_12_000008_*         budget_members y su cruce con gastos, access_token en personas, budget_proposals
+  migrations/2026_12_30_000001_*         payment_proposals y el comprobante (receipt) de los pagos
   seeders/PaipaSeeder.php                viaje de ejemplo, solo local (make seed) y base de las pruebas
   seeders/BudgetSeeder.php               presupuesto de un hogar inventado: ídem
 resources/views/trips/
@@ -179,7 +183,10 @@ el mismo usuario.
 | `/cruces`, `/cruces/{id}/cuentas` | Cruces; quién le paga a quién en uno | Sesión |
 | `/personas` | La lista de personas de la app, su saldo general y su enlace | Sesión |
 | `/cruces/participantes` | Unir o corregir quién es quién en cada evento | Sesión |
-| `/g/{token}` | Cuenta general de una persona, solo lectura | Quien tenga el enlace de esa persona |
+| `/g/{token}` | Cuenta general de una persona | Quien tenga el enlace de esa persona |
+| `POST /g/{token}/pagos`, `/retirar/{clave}` (y `/p/{token}/general/…`) | Enviar un pago por aprobar, o retirarlo | Ídem (sin CSRF, 10/min por enlace) |
+| `/p/{token}/comprobantes/{archivo}`, `/g/{token}/comprobantes/{archivo}` | Comprobante de un pago que esa persona hizo o recibió | Ídem |
+| `/comprobantes/{archivo}` | Cualquier comprobante | Sesión |
 | `/up` | Estado de la app (Laravel) | Público |
 
 ## Viajes
@@ -429,7 +436,7 @@ Nelson" (620.300, transferencia de Nicolás a Nelson) como **gasto**. Si esa pla
   suyo. El enlace de solo lectura no lo tiene.
 - Desde ahí envía **gastos** (quién pagó: él, otro participante, el fondo, o varios con lo que puso cada uno; entre quiénes: un número de
   personas por cada uno, que arranca en las del viaje y se puede cambiar, p. ej. 1,5; 0 o vacío = no
-  participa) y **avisos de pago** ("Ya pagué" en una línea que le toca pagar). Cada envío es una fila de
+  participa) y **avisos de pago** («Registrar un pago» en una línea que le toca pagar). Cada envío es una fila de
   `trip_proposals` y **no está en ninguna cuenta**: `Settlement`, `TripSummary` y los totales no leen esa
   tabla. Puede retirar lo suyo mientras siga pendiente.
 - **Aprobar** (`Proposal::approve()`, pestaña **Por aprobar**) crea el gasto o pago real por el camino de
@@ -816,9 +823,21 @@ plata de otro, se dice con «Cambiar a quién».
 
 - `/p/{token}` agrega «Tu cuenta general»: el total, a quién le paga en los cruces abiertos y su saldo en los otros
   eventos. Solo sale si ese participante está mapeado. Mientras el viaje esté en un cruce, sus líneas no ofrecen
-  «Ya pagué», para que nadie pague dos veces.
+  «Registrar un pago»: se registra en la cuenta general, para que nadie pague dos veces.
 - `/g/{token}` (`people.access_token`) es lo mismo para una persona, con todos sus eventos, y sirve para quien
-  solo ha estado en restaurantes. Solo lectura, con las mismas reglas de los demás enlaces.
+  solo ha estado en restaurantes. Mismas reglas de los demás enlaces.
+
+### Pagos enviados desde un enlace
+
+- Cada línea que la persona debe pagar, de un cruce o de un evento que no está en ninguno, tiene «Registrar un pago»: valor,
+  fecha, nota y comprobante. El formulario solo nombra la línea; el servidor la busca entre las que esa persona debe hoy.
+- Lo enviado **no cambia ninguna cuenta**. El de un viaje entra a `trip_proposals` (pestaña «Por aprobar»); el de un
+  restaurante o un cruce, a `payment_proposals`, y se aprueba o rechaza en la página de esa cuenta o cruce («Pagos por
+  aprobar»). El menú muestra cuántos hay. Al aprobar se crea el pago real; si era el último de un cruce, el cruce cierra.
+- Un solo aviso pendiente por línea. Quien lo envió puede retirarlo, y si se rechaza ve el motivo.
+- **Comprobante** (opcional; JPG, PNG, WebP o PDF, 10 MB): se guarda en `storage/app/private/receipts` con un nombre al azar y
+  pasa del aviso al pago (`receipt`). Quien recibe lo ve desde que está por aprobar; los demás del viaje, nunca. Se borra al
+  retirar el aviso; si se borra el pago o el evento, el archivo queda en el disco pero ningún enlace lo entrega.
 
 ## Acceso
 

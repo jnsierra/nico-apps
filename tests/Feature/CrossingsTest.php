@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\PaymentProposal;
 use App\Models\Person;
 use App\Models\User;
 use App\Modules\Crossings\Filament\Pages\MappingPage;
@@ -12,16 +13,21 @@ use App\Modules\Crossings\Models\Crossing;
 use App\Modules\Crossings\Support\CrossingAccounts;
 use App\Modules\Crossings\Support\Mapping;
 use App\Modules\Crossings\Support\PersonAccounts;
+use App\Modules\Dining\Filament\Resources\Bills\Pages\BillSplitPage;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Trips\Enums\ExpenseCategory;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\CreateTrip;
 use App\Modules\Trips\Filament\Resources\Trips\Pages\EditTrip;
 use App\Modules\Trips\Filament\Resources\Trips\RelationManagers\ParticipantsRelationManager;
 use App\Modules\Trips\Models\Expense;
+use App\Modules\Trips\Models\Proposal;
 use App\Modules\Trips\Models\Trip;
 use App\Support\Accounts\EventSources;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -262,14 +268,15 @@ class CrossingsTest extends TestCase
         $path = '/p/'.basename($carol->openAccess());
 
         // Nobody has said who she is: only this trip, as before.
-        $this->get($path)->assertOk()->assertDontSee('Tu cuenta general')->assertSee('Ya pagué');
+        $this->get($path)->assertOk()->assertDontSee('Tu cuenta general')->assertSee('Registrar un pago');
 
         Mapping::byNames();
         $this->get($path)->assertOk()->assertSee('Tu cuenta general')->assertSee(self::money('Debes $ 160.000'))
-            ->assertSee('La Fogata')->assertSee(self::money('Debes $ 60.000'))->assertSee('Ya pagué');
+            ->assertSee('La Fogata')->assertSee(self::money('Debes $ 60.000'))->assertSee('Registrar un pago');
 
         $this->crossing($trip, Bill::firstOrFail());
-        $this->get($path)->assertOk()->assertSee('Para quedar en ceros en todo')->assertSee('No pagues estas líneas')->assertDontSee('Ya pagué');
+        $this->get($path)->assertOk()->assertSee('Para quedar en ceros en todo')->assertSee('No pagues estas líneas')
+            ->assertSee('name="line"', false)->assertDontSee('name="to"', false); // it is paid in the general account
     }
 
     public function test_a_person_has_a_link_with_every_event(): void
@@ -335,5 +342,159 @@ class CrossingsTest extends TestCase
 
         $this->assertSame(3, Mapping::byNames());
         $this->assertSame(1, $trip->people()->whereNull('person_id')->count());
+    }
+
+    /** The address of somebody's general link. */
+    private function link(string $name): string
+    {
+        return '/g/'.basename(Person::findOrFail($this->person($name))->openAccess());
+    }
+
+    private function payment(string $line, array $changes = []): array
+    {
+        return $changes + ['line' => $line, 'amount' => '160.000', 'happened_on' => '2026-12-20', 'nonce' => Str::random(24)];
+    }
+
+    private static function pdf(): UploadedFile
+    {
+        return UploadedFile::fake()->create('transferencia.pdf', 50, 'application/pdf');
+    }
+
+    public function test_a_payment_of_a_crossing_sent_from_a_link_counts_only_once_approved(): void
+    {
+        Storage::fake('local');
+        $trip = $this->trip();
+        $crossing = $this->crossing($trip);
+        [$carol, $eliana, $nelson] = array_map($this->person(...), ['Carol', 'Eliana', 'Nelson']);
+        $crossing->payments()->create(['from_person_id' => $eliana, 'to_person_id' => $nelson, 'amount' => '100000', 'paid_on' => '2026-12-19']);
+        $line = "crossing:{$crossing->id}:{$carol}:{$nelson}";
+        $page = $this->link('Carol');
+
+        $this->get($page)->assertOk()->assertSee('Registrar un pago')->assertSee($line);
+        $before = CrossingAccounts::for($crossing)->balance;
+        $form = $this->payment($line, ['amount' => '100.000', 'receipt' => self::pdf()]);
+        $this->post("{$page}/pagos", $form)->assertRedirect($page)->assertSessionHasNoErrors()->assertSessionHas('status');
+        $this->post("{$page}/pagos", $form)->assertSessionHasNoErrors();
+
+        $proposal = PaymentProposal::sole();
+        $this->assertSame(['100000.00', $carol, $carol, $nelson], [$proposal->amount, $proposal->person_id, $proposal->from_id, $proposal->to_id]);
+        $this->assertSame($before, CrossingAccounts::for($crossing)->balance);
+        $this->assertSame(1, $crossing->payments()->count());
+        $this->get($page)->assertSee('Por aprobar')->assertSee('Ver comprobante')->assertDontSee('Registrar un pago');
+
+        $this->actingAs(User::factory()->create());
+        $this->get('/cruces')->assertOk();
+        Livewire::test(ViewCrossing::class, ['record' => $crossing->id])->assertSee('Carol dice que le pagó a Nelson')->assertSee('Ver comprobante')
+            ->mountAction('approvePayment', ['proposal' => $proposal->id])
+            ->assertActionDataSet(['from' => $carol, 'to' => $nelson])
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        // It was the last one: everybody is at zero, and the receipt is still there for both.
+        $this->assertFalse($crossing->refresh()->isOpen());
+        $this->assertTrue($this->settled('trip', $trip->id));
+        $this->assertSame('approved', $proposal->fresh()->status);
+        $this->assertSame('100000.00', $crossing->payments()->where('from_person_id', $carol)->sole()->amount);
+        auth()->logout();
+        foreach (['Carol', 'Nelson'] as $name) {
+            $this->get($this->link($name))->assertSee($proposal->receipt);
+            $this->get($this->link($name)."/comprobantes/{$proposal->receipt}")->assertOk();
+        }
+        $this->get($this->link('Eliana')."/comprobantes/{$proposal->receipt}")->assertNotFound();
+    }
+
+    public function test_a_payment_of_a_bill_is_reported_approved_and_its_receipt_seen_by_both(): void
+    {
+        Storage::fake('local');
+        $this->trip();
+        $bill = $this->bill();
+        Mapping::byNames();
+        [$eliana, $carol] = $bill->diners()->pluck('id')->all();
+        $page = $this->link('Carol');
+        $this->post("{$page}/pagos", $this->payment("dining:{$bill->id}:{$carol}:{$eliana}", ['amount' => '60000', 'receipt' => self::pdf()]))->assertSessionHasNoErrors();
+
+        $proposal = PaymentProposal::sole();
+        $receipt = $proposal->receipt;
+        Storage::disk('local')->assertExists("receipts/{$receipt}");
+        $this->assertFalse($this->settled('dining', $bill->id));
+        // Who is said to have received it can already look at it; nobody else can.
+        $this->get($this->link('Eliana'))->assertSee('Pago de Carol');
+        $this->get($this->link('Eliana')."/comprobantes/{$receipt}")->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->get($this->link('Nelson')."/comprobantes/{$receipt}")->assertNotFound();
+        $this->get("/comprobantes/{$receipt}")->assertRedirect('/login');
+
+        $this->actingAs(User::factory()->create());
+        $this->get("/comprobantes/{$receipt}")->assertOk();
+        Livewire::test(BillSplitPage::class, ['record' => $bill->id])
+            ->callAction('approvePayment', arguments: ['proposal' => $proposal->id])->assertHasNoActionErrors()
+            ->assertSee('Ver comprobante')->assertDontSee('Pagos por aprobar');
+        $this->assertTrue($this->settled('dining', $bill->id));
+        $this->assertSame(2, $bill->payments()->count());
+        $this->get($this->link('Eliana')."/comprobantes/{$receipt}")->assertOk();
+    }
+
+    public function test_a_payment_of_a_trip_from_the_general_link_waits_with_the_rest_of_the_trip(): void
+    {
+        Storage::fake('local');
+        $trip = $this->trip();
+        Mapping::byNames();
+        $ids = $trip->participants()->pluck('id', 'name');
+        $page = $this->link('Carol');
+        $this->post("{$page}/pagos", $this->payment("trip:{$trip->id}:{$ids['Carol']}:{$ids['Nelson']}", ['amount' => '100000', 'receipt' => self::pdf()]))->assertSessionHasNoErrors();
+
+        $proposal = Proposal::sole();
+        $this->assertSame(0, PaymentProposal::count());
+        $this->assertSame(0, $trip->payments()->count());
+
+        $this->assertSame($proposal->receipt, $proposal->approve()->receipt);
+        $nelson = '/p/'.basename($trip->participants()->where('name', 'Nelson')->sole()->openAccess());
+        $this->get($nelson)->assertSee('Te pagó Carol')->assertSee('Ver comprobante');
+        $this->get("{$nelson}/comprobantes/{$proposal->receipt}")->assertOk();
+        $eliana = '/p/'.basename($trip->participants()->where('name', 'Eliana')->sole()->openAccess());
+        $this->get($eliana)->assertDontSee('Ver comprobante');
+        $this->get("{$eliana}/comprobantes/{$proposal->receipt}")->assertNotFound();
+    }
+
+    public function test_a_link_reports_only_what_its_person_owes_and_takes_back_only_its_own(): void
+    {
+        Storage::fake('local');
+        $trip = $this->trip();
+        $bill = $this->bill();
+        $crossing = $this->crossing($trip, $bill);
+        [$carol, $eliana, $nelson] = array_map($this->person(...), ['Carol', 'Eliana', 'Nelson']);
+        $page = $this->link('Carol');
+        $mine = "crossing:{$crossing->id}:{$carol}:{$nelson}";
+
+        foreach (["crossing:{$crossing->id}:{$eliana}:{$nelson}", "crossing:{$crossing->id}:{$carol}:{$eliana}", 'nada', ''] as $line) {
+            $this->post("{$page}/pagos", $this->payment($line))->assertRedirect($page)->assertSessionHasErrorsIn('general', ['line']);
+        }
+        $this->post("{$page}/pagos", $this->payment($mine, ['amount' => 'mucho']))->assertSessionHasErrorsIn('general', ['amount']);
+        $this->post("{$page}/pagos", $this->payment($mine, ['receipt' => UploadedFile::fake()->create('x.html', 5, 'text/html')]))->assertSessionHasErrorsIn('general', ['receipt']);
+        $this->assertSame(0, PaymentProposal::count());
+        $this->assertSame([], Storage::disk('local')->allFiles());
+
+        // From the page of the trip, while it is in a crossing.
+        $participant = '/p/'.basename($trip->participants()->where('name', 'Carol')->sole()->openAccess());
+        $this->post("{$participant}/general/pagos", $this->payment($mine, ['receipt' => self::pdf()]))->assertRedirect($participant)->assertSessionHasNoErrors();
+        $id = PaymentProposal::sole()->id;
+
+        $this->post($this->link('Nelson')."/retirar/crossing-{$id}");
+        $this->assertSame(1, PaymentProposal::count());
+        $this->post("{$participant}/general/retirar/crossing-{$id}")->assertRedirect($participant)->assertSessionHas('status', 'Retirado.');
+        $this->assertSame(0, PaymentProposal::count());
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_a_refused_payment_changes_nothing_and_says_why(): void
+    {
+        $crossing = $this->crossing($this->trip());
+        $page = $this->link('Carol');
+        $this->post("{$page}/pagos", $this->payment("crossing:{$crossing->id}:{$this->person('Carol')}:{$this->person('Nelson')}"))->assertSessionHasNoErrors();
+
+        $this->actingAs(User::factory()->create());
+        Livewire::test(ViewCrossing::class, ['record' => $crossing->id])
+            ->callAction('rejectPayment', ['review_note' => 'No ha llegado'], ['proposal' => PaymentProposal::sole()->id])->assertHasNoActionErrors();
+
+        $this->assertSame(0, $crossing->payments()->count());
+        $this->get($page)->assertSee('No aprobado')->assertSee('No ha llegado')->assertSee('Registrar un pago');
     }
 }

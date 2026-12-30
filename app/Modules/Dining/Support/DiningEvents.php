@@ -2,14 +2,17 @@
 
 namespace App\Modules\Dining\Support;
 
+use App\Models\PaymentProposal;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
 use App\Modules\Dining\Models\Bill;
 use App\Modules\Dining\Models\Diner;
 use App\Modules\Dining\Models\Payment;
 use App\Support\Accounts\EventAccount;
 use App\Support\Accounts\EventSource;
+use App\Support\Accounts\PaymentNotice;
 use App\Support\Money;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 
 /** Restaurant bills, as Crossings sees them. */
 final class DiningEvents implements EventSource
@@ -37,6 +40,7 @@ final class DiningEvents implements EventSource
     {
         $split = $bill->split();
         $accounts = $bill->accounts($split);
+        $notices = PaymentProposal::pendingPairs(self::KEY, $bill->id);
 
         return new EventAccount(
             self::KEY,
@@ -59,8 +63,13 @@ final class DiningEvents implements EventSource
                 $accounts->left < 0 => 'Al restaurante se le pagó '.Money::format(-$accounts->left).' de más: revisa los pagos.',
                 default => null,
             },
-            0,
+            count($notices),
             BillResource::getUrl('split', ['record' => $bill]),
+            // A bill that does not add up says nothing yet; what is owed to the restaurant is not between people.
+            $split->unassigned !== 0 ? [] : array_values(array_map(
+                fn (array $t): array => $t + ['notice' => isset($notices["{$t['from']}-{$t['to']}"])],
+                array_filter($accounts->transfers, fn (array $t): bool => $t['to'] !== BillAccounts::RESTAURANT),
+            )),
         );
     }
 
@@ -114,5 +123,32 @@ final class DiningEvents implements EventSource
         }
 
         return $cents;
+    }
+
+    public function propose(int $eventId, int $personId, array $payment): void
+    {
+        PaymentProposal::create([
+            'source' => self::KEY, 'target_id' => $eventId, 'person_id' => $personId,
+            'from_id' => $payment['from'], 'to_id' => $payment['to'],
+        ] + $payment);
+    }
+
+    public function withdraw(int $personId, int $proposalId): bool
+    {
+        return PaymentProposal::withdraw(self::KEY, $proposalId, $personId);
+    }
+
+    public function notices(int $personId): array
+    {
+        $ids = Diner::where('person_id', $personId)->pluck('id')->all();
+
+        $paid = Payment::whereNotNull('receipt')->whereNotNull('to_diner_id')
+            ->where(fn (Builder $q) => $q->whereIn('diner_id', $ids)->orWhereIn('to_diner_id', $ids))
+            ->orderByDesc('paid_on')->orderByDesc('id')->get()
+            ->map(fn (Payment $p): PaymentNotice => new PaymentNotice(
+                null, $p->bill_id, $p->diner_id, $p->to_diner_id, $p->paid_on, Money::toCents($p->amount), 'approved', null, $p->receipt,
+            ));
+
+        return [...PaymentProposal::noticesFor(self::KEY, $ids), ...$paid];
     }
 }

@@ -11,13 +11,16 @@ use App\Modules\Trips\Support\Split;
 use App\Modules\Trips\Support\TripEvents;
 use App\Support\Accounts\GeneralAccounts;
 use App\Support\Money;
+use App\Support\Receipts;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Validator as Validation;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * A participant's own page: their account, and the forms to report an expense or a payment. No login;
@@ -44,6 +47,31 @@ class ParticipantStatementController
             ->header('X-Robots-Tag', 'noindex, nofollow')
             ->header('Cache-Control', 'no-store, private')
             ->header('Referrer-Policy', 'no-referrer');
+    }
+
+    /** The receipt of a payment they made or received: only those their own page shows. */
+    public function receipt(string $token, string $receipt): StreamedResponse
+    {
+        $participant = $this->participant($token);
+        abort_unless(ParticipantStatement::for($participant)->hasReceipt($receipt)
+            || app(GeneralAccounts::class)->forPerson($participant->person_id)?->hasReceipt($receipt), 404);
+
+        return Receipts::response($receipt);
+    }
+
+    /** A payment of "Tu cuenta general": of a crossing, or of another event. */
+    public function storeGeneralPayment(Request $request, string $token): RedirectResponse
+    {
+        try {
+            return $this->back($token, app(GeneralAccounts::class)->reportPayment($this->person($token), $request));
+        } catch (ValidationException $problem) {
+            throw $problem->redirectTo(route('trips.statement', $token));
+        }
+    }
+
+    public function withdrawGeneralPayment(string $token, string $report): RedirectResponse
+    {
+        return $this->back($token, app(GeneralAccounts::class)->withdrawPayment($this->person($token), $report) ? 'Retirado.' : null);
     }
 
     public function storeExpense(Request $request, string $token): RedirectResponse
@@ -133,7 +161,7 @@ class ParticipantStatementController
         $trip = $participant->trip;
         $others = $trip->participants()->whereKeyNot($participant->id)->pluck('id')->all();
 
-        $validator = Validator::make($request->all(), ['to' => ['required', Rule::in($others)]] + self::common(), [], self::names());
+        $validator = Validator::make($request->all(), ['to' => ['required', Rule::in($others)], 'receipt' => Receipts::RULES] + self::common(), Receipts::MESSAGES, self::names());
 
         $cents = null;
         $validator->after(function (Validation $v) use ($request, $participant, &$cents): void {
@@ -163,6 +191,7 @@ class ParticipantStatementController
             'to_participant_id' => (int) $request->input('to'),
             'amount' => Money::fromCents($cents),
             'notes' => $request->input('notes'),
+            'receipt' => Receipts::store($request->file('receipt')),
             'nonce' => $request->input('nonce'),
         ]);
     }
@@ -170,7 +199,7 @@ class ParticipantStatementController
     /** Takes back something of their own that nobody has approved or rejected yet. */
     public function withdraw(string $token, int $proposal): RedirectResponse
     {
-        $gone = Proposal::pending()->whereKey($proposal)->where('participant_id', $this->participant($token)->id)->delete();
+        $gone = Proposal::pending()->where('participant_id', $this->participant($token)->id)->find($proposal)?->withdraw();
 
         return $this->back($token, $gone ? 'Retirado.' : null);
     }
@@ -178,6 +207,12 @@ class ParticipantStatementController
     private function participant(string $token): Participant
     {
         return Participant::where('access_token', $token)->where('is_fund', false)->with('trip')->firstOrFail();
+    }
+
+    /** Who the owner of the link is in the app's list of people. */
+    private function person(string $token): int
+    {
+        return $this->participant($token)->person_id ?? abort(404);
     }
 
     private static function common(): array
@@ -248,6 +283,7 @@ class ParticipantStatementController
             Proposal::create($attributes);
         } catch (UniqueConstraintViolationException) {
             // Two taps racing each other: one row is enough.
+            Receipts::delete($attributes['receipt'] ?? null);
         }
 
         return $this->back($token, self::SENT);

@@ -2,9 +2,11 @@
 
 namespace App\Modules\Dining\Models;
 
+use App\Models\PaymentProposal;
 use App\Modules\Dining\Enums\BillKind;
 use App\Modules\Dining\Support\BillAccounts;
 use App\Modules\Dining\Support\BillSplit;
+use App\Modules\Dining\Support\DiningEvents;
 use App\Support\Money;
 use App\Support\PayerLinks;
 use Illuminate\Database\Eloquent\Model;
@@ -27,7 +29,10 @@ class Bill extends Model
     protected static function booted(): void
     {
         // Payments hold on to their diners (RESTRICT): they go first, then the database cascades the rest.
-        static::deleting(fn (Bill $bill) => $bill->payments()->delete());
+        static::deleting(function (Bill $bill): void {
+            $bill->payments()->delete();
+            PaymentProposal::of(DiningEvents::KEY, $bill->id)->delete();
+        });
     }
 
     public function diners(): HasMany

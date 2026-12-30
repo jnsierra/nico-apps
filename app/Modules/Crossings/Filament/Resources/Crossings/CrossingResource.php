@@ -2,6 +2,7 @@
 
 namespace App\Modules\Crossings\Filament\Resources\Crossings;
 
+use App\Models\PaymentProposal;
 use App\Modules\Crossings\Filament\Resources\Crossings\Pages\ListCrossings;
 use App\Modules\Crossings\Filament\Resources\Crossings\Pages\ViewCrossing;
 use App\Modules\Crossings\Models\Crossing;
@@ -35,6 +36,22 @@ class CrossingResource extends Resource
     protected static ?string $pluralModelLabel = 'cruces';
 
     protected static ?string $recordTitleAttribute = 'name';
+
+    /** Payments sent from people's links, waiting for approval. */
+    public static function getNavigationBadge(): ?string
+    {
+        return ($count = PaymentProposal::of(Crossing::KEY)->pending()->count()) ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        return 'warning';
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Por aprobar';
+    }
 
     /**
      * The events that can go in a crossing: not at zero, only debts between people, and in no other

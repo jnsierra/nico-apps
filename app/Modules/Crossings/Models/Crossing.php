@@ -2,6 +2,7 @@
 
 namespace App\Modules\Crossings\Models;
 
+use App\Models\PaymentProposal;
 use App\Modules\Crossings\Support\CrossingAccounts;
 use App\Support\Accounts\EventSources;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,7 +16,15 @@ use Illuminate\Support\Facades\DB;
  */
 class Crossing extends Model
 {
+    /** What its payments waiting for approval are filed under (PaymentProposal). */
+    public const KEY = 'crossing';
+
     protected $fillable = ['name', 'currency'];
+
+    protected static function booted(): void
+    {
+        static::deleting(fn (Crossing $crossing) => PaymentProposal::of(self::KEY, $crossing->id)->delete());
+    }
 
     protected function casts(): array
     {

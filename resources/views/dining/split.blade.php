@@ -5,6 +5,8 @@
             <p class="trip-notice"><span>{{ $warning }}</span></p>
         @endforeach
 
+        @include('accounts._proposals', ['page' => $this])
+
         <dl class="trip-totals trip-totals-3">
             @foreach ($summary->totals as $total)
                 <div class="trip-total">
@@ -95,6 +97,7 @@
                                 <div class="trip-row-main trip-row-stack">
                                     <strong>{{ $payment['text'] }}</strong>
                                     <span class="trip-muted">{{ $payment['about'] }}</span>
+                                    @include('accounts._receipt', ['url' => \App\Support\Receipts::panelUrl($payment['receipt'])])
                                 </div>
                                 <div class="trip-row-side">
                                     <span class="trip-amount">{{ $payment['amount'] }}</span>

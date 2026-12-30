@@ -105,6 +105,14 @@ final class Money
         return ($cents < 0 ? '−' : '').(self::SYMBOLS[$currency] ?? $currency)."\u{a0}".$text;
     }
 
+    /** 64096875 → "640.968,75"; 40525000 → "405.250": how a form starts, written the way parseLocal() reads it back. */
+    public static function plain(int $cents): string
+    {
+        $text = number_format(intdiv($cents, 100), 0, ',', '.');
+
+        return $cents % 100 ? $text.','.str_pad((string) ($cents % 100), 2, '0', STR_PAD_LEFT) : $text;
+    }
+
     /** Weight in hundredths (225) → "2,25"; whole weights without decimals. */
     public static function formatWeight(int $hundredths): string
     {

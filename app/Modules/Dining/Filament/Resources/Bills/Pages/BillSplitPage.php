@@ -3,6 +3,7 @@
 namespace App\Modules\Dining\Filament\Resources\Bills\Pages;
 
 use App\Filament\Support\MoneyInput;
+use App\Filament\Support\ReviewsPayments;
 use App\Models\Person;
 use App\Modules\Dining\Filament\Resources\Bills\BillResource;
 use App\Modules\Dining\Models\Bill;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\DB;
 class BillSplitPage extends Page
 {
     use InteractsWithRecord;
+    use ReviewsPayments;
 
     protected static string $resource = BillResource::class;
 
@@ -74,7 +76,28 @@ class BillSplitPage extends Page
             'summary' => BillSummary::for($this->bill()),
             'itemsUrl' => BillResource::getUrl('edit', ['record' => $this->bill()]),
             'crossing' => app(GeneralAccounts::class)->openCrossing(DiningEvents::KEY, $this->bill()->id),
-        ];
+        ] + $this->paymentProposalsData();
+    }
+
+    protected function reviewTarget(): array
+    {
+        return [DiningEvents::KEY, $this->bill()->id];
+    }
+
+    protected function reviewPeople(): array
+    {
+        return $this->diners();
+    }
+
+    protected function reviewCurrency(): string
+    {
+        return 'COP';
+    }
+
+    protected function enterPayment(array $payment): void
+    {
+        $this->bill()->payments()->create(['diner_id' => $payment['from'], 'to_diner_id' => $payment['to']] + $payment);
+        Notification::make()->title('Pago aprobado')->success()->send();
     }
 
     /** id => name of the diners who pay: the only ones who can take over somebody else's part. */

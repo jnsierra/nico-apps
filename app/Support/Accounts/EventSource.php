@@ -38,4 +38,22 @@ interface EventSource
 
     /** @return array<int, int> member id => the cents settle() brought to zero for that crossing */
     public function settled(int $eventId, int $crossingId): array;
+
+    /**
+     * Keeps a payment a person reported from their link until the owner approves it. Changes no account.
+     *
+     * @param  array{from: int, to: int, amount: string, happened_on: string, notes: ?string, receipt: ?string, nonce: string}  $payment  from, to: members of the event
+     */
+    public function propose(int $eventId, int $personId, array $payment): void;
+
+    /** Takes back a payment that person reported, while it waits for approval. */
+    public function withdraw(int $personId, int $proposalId): bool;
+
+    /**
+     * Payments to show on a person's link: reported by them (waiting or refused), reported as paid to them
+     * (waiting), and those in the accounts, made or received, that have a receipt.
+     *
+     * @return list<PaymentNotice>
+     */
+    public function notices(int $personId): array;
 }

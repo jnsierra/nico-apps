@@ -10,7 +10,7 @@ class Payment extends Model
 {
     protected $table = 'dining_payments';
 
-    protected $fillable = ['bill_id', 'diner_id', 'to_diner_id', 'amount', 'paid_on', 'note'];
+    protected $fillable = ['bill_id', 'diner_id', 'to_diner_id', 'amount', 'paid_on', 'note', 'receipt'];
 
     protected function casts(): array
     {

@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Support\InitialAvatarProvider;
+use App\Support\Receipts;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -17,6 +18,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
@@ -27,7 +29,7 @@ use Illuminate\View\Middleware\ShareErrorsFromSession;
 class AppPanelProvider extends PanelProvider
 {
     /** Bump when public/trips.css changes. */
-    public const TRIPS_CSS_VERSION = 13;
+    public const TRIPS_CSS_VERSION = 14;
 
     public function panel(Panel $panel): Panel
     {
@@ -56,6 +58,9 @@ class AppPanelProvider extends PanelProvider
                 Dashboard::class,
             ])
             ->widgets([])
+            // The owner sees every receipt; who paid and who received, from their own link (routes/web.php).
+            ->authenticatedRoutes(fn () => Route::get('comprobantes/{receipt}', fn (string $receipt) => Receipts::response($receipt))
+                ->where('receipt', Receipts::PATTERN)->name('receipt'))
             ->middleware([
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,

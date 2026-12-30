@@ -67,15 +67,16 @@ final class TripSummary
             'link' => PayerLinks::note($p->id, $settlement->links, $settlement->share, $names, $money, 'Responde por'),
         ])->values()->all();
 
-        // Payments a participant says they already made, not approved yet: "from-to" => true.
-        $pending = $trip->proposals()->pending()->get(['kind', 'from_participant_id', 'to_participant_id']);
+        // Payments a participant says they already made, not approved yet: "from-to" => receipt.
+        $pending = $trip->proposals()->pending()->get(['kind', 'from_participant_id', 'to_participant_id', 'receipt']);
         $notices = $pending->where('kind', ProposalKind::Payment)
-            ->mapWithKeys(fn ($p): array => ["{$p->from_participant_id}-{$p->to_participant_id}" => true]);
+            ->mapWithKeys(fn ($p): array => ["{$p->from_participant_id}-{$p->to_participant_id}" => $p->receipt]);
 
         $transfers = array_map(fn (array $t): array => [
             'id' => $t['id'] ?? null,
             'fixed' => array_key_exists('id', $t),
             'notice' => $notices->has("{$t['from']}-{$t['to']}"),
+            'receipt' => $notices->get("{$t['from']}-{$t['to']}"),
             'from_id' => $t['from'],
             'to_id' => $t['to'],
             'from' => $participants[$t['from']]->name,

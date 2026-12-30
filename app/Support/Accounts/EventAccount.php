@@ -14,6 +14,7 @@ final class EventAccount
      * @param  ?string  $blocked  why it cannot be crossed yet; null = it can
      * @param  int  $pending  movements sent by participants, waiting for approval
      * @param  string  $url  its page in the panel
+     * @param  list<array{from: int, to: int, cents: int, notice: bool}>  $transfers  who should pay whom, by member; notice: one is waiting for approval
      */
     public function __construct(
         public readonly string $source,
@@ -26,6 +27,7 @@ final class EventAccount
         public readonly ?string $blocked,
         public readonly int $pending,
         public readonly string $url,
+        public readonly array $transfers = [],
     ) {}
 
     /** "trip:5": what forms use to name an event. */
