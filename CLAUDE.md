@@ -42,7 +42,7 @@ en producción). Cuando falte un patrón aquí, mirar primero cómo se resolvió
   de cada persona en su enlace `/p/{token}` y en uno propio, `/g/{token}`.
 - **Una sola lista de personas (hecho y publicado, 2026-12-29):** `/personas`; viajes, eventos y cuentas eligen
   de ahí, nadie escribe nombres.
-- **Pagos desde los enlaces, con comprobante (hecho, 2026-12-30, sin publicar):** «Registrar un pago» en `/p/{token}` y
+- **Pagos desde los enlaces, con comprobante (hecho y publicado, 2026-12-30):** «Registrar un pago» en `/p/{token}` y
   `/g/{token}`, también para cruces y restaurantes; el dueño lo aprueba y solo entonces cambian las cuentas.
 - **Pendiente, en este orden:**
   1. Planeación del viaje: itinerario por día, hospedaje, trayectos y presupuesto (lo que hoy está en el
